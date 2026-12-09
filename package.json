@@ -1,0 +1,13 @@
+{
+  "name": "sonora-music-player",
+  "version": "1.0.0",
+  "description": "Reproductor de música unificado sin publicidad propia con soporte oficial para Spotify, YouTube y archivos locales.",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

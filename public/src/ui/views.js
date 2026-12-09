@@ -1,0 +1,779 @@
+import { store } from '../storage/stateStore.js';
+import { listAudioFiles } from '../storage/localDb.js';
+import { engine } from '../player/engine.js';
+import { importFromUrl, importLocalFiles } from '../services/mediaImport.js';
+import { isSpotifyConnected } from '../services/spotifyAuth.js';
+import { searchSpotifyTracks } from '../services/spotifyApi.js';
+import { searchYouTube } from '../services/youtubeApi.js';
+import { escapeHtml, formatTime, icon, renderSourceBadge } from './icons.js';
+import { showToast } from './toast.js';
+import {
+  openAddToPlaylistModal,
+  openConnectServicesModal,
+  openPickTracksForPlaylistModal,
+  openPlaylistModal,
+} from './modals.js';
+
+class ViewsController {
+  constructor() {
+    this.route = { name: 'home', playlistId: null };
+    this.homeSourceFilter = 'all';
+    this.librarySourceFilter = 'all';
+    this.libraryFavOnly = false;
+    this.librarySort = 'recent';
+    this.libraryQuery = '';
+    this.searchQuery = '';
+    this.searchSource = 'all';
+    this.searchResults = [];
+    this.searchBusy = false;
+    this.searchError = '';
+  }
+
+  init() {
+    this.container = document.getElementById('main-view');
+    this.headingEl = document.getElementById('view-heading');
+
+    engine.subscribe((_, eventType) => {
+      if (['state', 'trackChange'].includes(eventType)) {
+        this._syncPlayingRowHighlight();
+      }
+    });
+
+    store.subscribe((_, reason) => {
+      if (['tracks', 'playlists', 'favorites'].includes(reason)) {
+        this.render();
+      }
+    });
+
+    this.render();
+  }
+
+  navigate(name, playlistId = null) {
+    this.route = { name, playlistId };
+    this.render();
+  }
+
+  setSearchFromTopbar(q) {
+    this.searchQuery = q;
+    if (this.route.name !== 'search') {
+      this.route = { name: 'search', playlistId: null };
+    }
+    this.render();
+    this._executeUnifiedSearch();
+  }
+
+  _syncPlayingRowHighlight() {
+    if (!this.container) return;
+    const currentId = engine.currentTrack?.id;
+    this.container.querySelectorAll('[data-track-id]').forEach((row) => {
+      const id = row.getAttribute('data-track-id');
+      row.classList.toggle('is-current', id === currentId);
+    });
+    this.container.querySelectorAll('[data-card-track-id]').forEach((card) => {
+      const id = card.getAttribute('data-card-track-id');
+      card.classList.toggle('is-playing', id === currentId && engine.isPlaying);
+    });
+  }
+
+  _updateNavigationUi() {
+    const map = {
+      home: 'Inicio',
+      search: 'Buscar y Agregar',
+      library: 'Tu Biblioteca',
+      upload: 'Subir Música Local',
+      playlist: 'Playlist',
+    };
+
+    if (this.headingEl) {
+      if (this.route.name === 'playlist') {
+        const pl = store.getState().playlists.find((p) => p.id === this.route.playlistId);
+        this.headingEl.textContent = pl ? pl.name : 'Playlist';
+      } else {
+        this.headingEl.textContent = map[this.route.name] || 'Sonora';
+      }
+    }
+
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      const navTarget = btn.getAttribute('data-nav');
+      const plTarget = btn.getAttribute('data-playlist-id') || null;
+      const isActive =
+        navTarget === this.route.name &&
+        (navTarget !== 'playlist' || plTarget === this.route.playlistId);
+      btn.classList.toggle('is-active', isActive);
+    });
+  }
+
+  render() {
+    if (!this.container) return;
+    this._updateNavigationUi();
+
+    switch (this.route.name) {
+      case 'search':
+        this._renderSearch();
+        break;
+      case 'library':
+        this._renderLibrary();
+        break;
+      case 'upload':
+        this._renderUpload();
+        break;
+      case 'playlist':
+        this._renderPlaylist(this.route.playlistId);
+        break;
+      case 'home':
+      default:
+        this._renderHome();
+        break;
+    }
+  }
+
+  _renderTrackTable(tracks, options = {}) {
+    const {
+      emptyMessage = 'No hay pistas en esta lista todavía.',
+      playlistId = null,
+      allowDelete = false,
+    } = options;
+
+    if (!tracks.length) {
+      return `<div class="empty-state">${escapeHtml(emptyMessage)}</div>`;
+    }
+
+    const favorites = new Set(store.getState().favorites);
+    const currentId = engine.currentTrack?.id;
+
+    const rows = tracks
+      .map((t, idx) => {
+        const isCurrent = t.id === currentId;
+        const isFav = favorites.has(t.id);
+        const canDelete = allowDelete && t.source !== 'studio';
+
+        return `
+          <div class="track-row ${isCurrent ? 'is-current' : ''}" data-track-id="${escapeHtml(t.id)}" data-track-index="${idx}" role="button" tabindex="0" aria-label="Reproducir ${escapeHtml(t.title)}">
+            <div class="track-index-cell">
+              <span class="track-index-num">${idx + 1}</span>
+              <span class="track-index-play">${icon('play')}</span>
+            </div>
+            <div class="track-main">
+              <img class="track-thumb" src="${escapeHtml(t.cover || '/covers/cover_amber_vinyl.png')}" alt="" loading="lazy" />
+              <div class="track-meta">
+                <div class="track-name">${escapeHtml(t.title)}</div>
+                <div class="track-artist">${escapeHtml(t.artist)}</div>
+              </div>
+            </div>
+            <div class="track-album track-col-album">${escapeHtml(t.album || '—')}</div>
+            <div class="track-col-source">${renderSourceBadge(t.source)}</div>
+            <div class="track-duration track-col-duration">${t.duration ? formatTime(t.duration) : '—'}</div>
+            <div class="track-actions">
+              <button type="button" class="icon-btn ${isFav ? 'is-active' : ''}" data-action="fav" data-id="${escapeHtml(t.id)}" aria-label="Favorito" title="Favorito">
+                ${icon(isFav ? 'heartFilled' : 'heart')}
+              </button>
+              <button type="button" class="icon-btn" data-action="queue" data-id="${escapeHtml(t.id)}" aria-label="Agregar a cola" title="Agregar a la cola">
+                ${icon('queue')}
+              </button>
+              <button type="button" class="icon-btn" data-action="playlist" data-id="${escapeHtml(t.id)}" aria-label="Agregar a playlist" title="Agregar a playlist">
+                ${icon('plus')}
+              </button>
+              ${
+                playlistId
+                  ? `<button type="button" class="icon-btn" data-action="remove-from-pl" data-id="${escapeHtml(t.id)}" data-pl="${escapeHtml(playlistId)}" aria-label="Quitar de playlist" title="Quitar de playlist">${icon('x')}</button>`
+                  : ''
+              }
+              ${
+                canDelete
+                  ? `<button type="button" class="icon-btn" data-action="delete-track" data-id="${escapeHtml(t.id)}" aria-label="Eliminar pista" title="Eliminar">${icon('trash')}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="track-table" data-track-table>
+        <div class="track-table-head">
+          <div style="text-align:center;">#</div>
+          <div>Título / Artista</div>
+          <div class="track-col-album">Álbum</div>
+          <div class="track-col-source">Fuente</div>
+          <div class="track-col-duration" style="text-align:right;">Duración</div>
+          <div style="text-align:right;">Acciones</div>
+        </div>
+        ${rows}
+      </div>
+    `;
+  }
+
+  _bindTrackTableEvents(tracks) {
+    const table = this.container.querySelector('[data-track-table]');
+    if (!table) return;
+
+    const trackMap = new Map(tracks.map((t) => [t.id, t]));
+
+    table.addEventListener('click', async (e) => {
+      const actionBtn = e.target.closest('[data-action]');
+      if (actionBtn) {
+        e.stopPropagation();
+        const action = actionBtn.getAttribute('data-action');
+        const id = actionBtn.getAttribute('data-id');
+        const track = trackMap.get(id) || store.getTrackById(id);
+        if (!track) return;
+
+        if (action === 'fav') {
+          const added = store.toggleFavorite(id);
+          showToast(added ? 'Agregado a Favoritos.' : 'Quitado de Favoritos.', 'info');
+        } else if (action === 'queue') {
+          engine.addToQueue(track);
+          showToast(`"${track.title}" añadida a la cola.`, 'success');
+        } else if (action === 'playlist') {
+          openAddToPlaylistModal(id);
+        } else if (action === 'remove-from-pl') {
+          const plId = actionBtn.getAttribute('data-pl');
+          store.removeTrackFromPlaylist(plId, id);
+          showToast('Quitada de la playlist.', 'info');
+        } else if (action === 'delete-track') {
+          await store.removeTrack(id);
+          showToast('Pista eliminada de tu biblioteca.', 'info');
+        }
+        return;
+      }
+
+      const row = e.target.closest('[data-track-id]');
+      if (!row) return;
+      const idx = Number(row.getAttribute('data-track-index'));
+      engine.setQueueAndPlay(tracks, idx);
+    });
+
+    table.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest('button')) return;
+      const row = e.target.closest('[data-track-id]');
+      if (!row) return;
+      e.preventDefault();
+      const idx = Number(row.getAttribute('data-track-index'));
+      engine.setQueueAndPlay(tracks, idx);
+    });
+  }
+
+  _renderHome() {
+    const state = store.getState();
+    const studioTracks = state.tracks.filter((t) => t.source === 'studio');
+    const filteredTracks =
+      this.homeSourceFilter === 'all'
+        ? state.tracks
+        : state.tracks.filter((t) => t.source === this.homeSourceFilter);
+
+    const cardsHtml = studioTracks
+      .map((t) => {
+        const isPlayingThis = engine.currentTrack?.id === t.id && engine.isPlaying;
+        return `
+          <article class="album-card ${isPlayingThis ? 'is-playing' : ''}" data-card-track-id="${escapeHtml(t.id)}">
+            <div class="album-cover-wrap">
+              <img class="album-cover" src="${escapeHtml(t.cover)}" alt="${escapeHtml(t.album)}" />
+              <button type="button" class="album-play-fab" aria-label="Reproducir ${escapeHtml(t.title)}">
+                ${icon(isPlayingThis ? 'pause' : 'play')}
+              </button>
+            </div>
+            <div>
+              <h3 class="album-card-title">${escapeHtml(t.title)}</h3>
+              <p class="album-card-sub">${escapeHtml(t.genre || t.artist)}</p>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    const sourceTabs = [
+      { id: 'all', label: 'Todos' },
+      { id: 'studio', label: 'Estudio' },
+      { id: 'local', label: 'Local' },
+      { id: 'youtube', label: 'YouTube' },
+      { id: 'spotify', label: 'Spotify' },
+    ]
+      .map(
+        (s) =>
+          `<button type="button" class="chip ${this.homeSourceFilter === s.id ? 'is-active' : ''}" data-home-filter="${s.id}">${s.label}</button>`
+      )
+      .join('');
+
+    this.container.innerHTML = `
+      <section class="hero-banner" aria-label="Destacado de Sonora">
+        <img class="hero-art" src="/covers/cover_amber_vinyl.png" alt="Estudio Sonora" />
+        <div class="hero-content">
+          <span class="hero-kicker">Reproductor Unificado · Cero Publicidad Propia</span>
+          <h2 class="hero-title">Tu música de Spotify, YouTube y archivos locales en una sola mesa de sonido</h2>
+          <p class="hero-subtitle">
+            Reproduce sesiones instrumentales integradas al instante, carga tu colección MP3/FLAC sin anuncios y conecta tus cuentas oficiales de Spotify y YouTube.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="btn-hero-play">${icon('play')} Reproducir Sesión</button>
+            <button type="button" class="btn" id="btn-hero-upload">${icon('upload')} Subir Música Local</button>
+            <button type="button" class="btn btn-ghost" id="btn-hero-connect">${icon('link')} Conectar Spotify / YouTube</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="notice-banner" role="note">
+        <div>
+          <strong>Transparencia sin anuncios:</strong> Sonora no inserta publicidad, banners ni rastreadores. Tus archivos locales y las pistas de Estudio suenan 100% sin anuncios gratis; para streaming oficial sin pausas comerciales, Spotify requiere <strong>Spotify Premium</strong> y YouTube utiliza el reproductor oficial con <strong>YouTube Premium</strong> en tu navegador.
+        </div>
+      </div>
+
+      <div class="section-header">
+        <h2 class="section-title">Sesiones de Estudio (Web Audio en vivo)</h2>
+        <span class="section-meta">6 pistas instrumentales listas para ecualizar</span>
+      </div>
+      <div class="card-grid">${cardsHtml}</div>
+
+      <div class="section-header">
+        <h2 class="section-title">Tu Biblioteca Unificada</h2>
+        <div class="chip-row">${sourceTabs}</div>
+      </div>
+      ${this._renderTrackTable(filteredTracks, {
+        emptyMessage: 'No hay pistas con este filtro. Agrega música desde Buscar o Subir Música Local.',
+      })}
+    `;
+
+    this.container.querySelector('#btn-hero-play')?.addEventListener('click', () => {
+      engine.setQueueAndPlay(studioTracks, 0);
+    });
+    this.container.querySelector('#btn-hero-upload')?.addEventListener('click', () => {
+      this.navigate('upload');
+    });
+    this.container.querySelector('#btn-hero-connect')?.addEventListener('click', () => {
+      openConnectServicesModal();
+    });
+
+    this.container.querySelectorAll('[data-card-track-id]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const id = card.getAttribute('data-card-track-id');
+        const idx = studioTracks.findIndex((t) => t.id === id);
+        if (idx !== -1) {
+          if (engine.currentTrack?.id === id) {
+            engine.togglePlay();
+          } else {
+            engine.setQueueAndPlay(studioTracks, idx);
+          }
+        }
+      });
+    });
+
+    this.container.querySelectorAll('[data-home-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.homeSourceFilter = btn.getAttribute('data-home-filter');
+        this.render();
+      });
+    });
+
+    this._bindTrackTableEvents(filteredTracks);
+  }
+
+  _renderSearch() {
+    const spConnected = isSpotifyConnected();
+    const hasYtKey = Boolean(store.getState().credentials.youtubeApiKey);
+
+    const tabsHtml = [
+      { id: 'all', label: 'Todos' },
+      { id: 'youtube', label: 'YouTube' },
+      { id: 'spotify', label: 'Spotify' },
+      { id: 'local', label: 'Local / Estudio' },
+    ]
+      .map(
+        (tab) =>
+          `<button type="button" class="chip ${this.searchSource === tab.id ? 'is-active' : ''}" data-search-tab="${tab.id}">${tab.label}</button>`
+      )
+      .join('');
+
+    const resultsHtml = this.searchBusy
+      ? '<div class="empty-state">Buscando en tus fuentes conectadas...</div>'
+      : this.searchError
+      ? `<div class="notice-banner"><div>${escapeHtml(this.searchError)}</div><button type="button" class="btn btn-sm btn-primary" id="btn-search-open-connect">Conectar Servicios</button></div>`
+      : this.searchResults.length
+      ? this._renderTrackTable(this.searchResults, {
+          emptyMessage: 'Sin resultados.',
+        })
+      : `<div class="empty-state">Escribe un artista o canción arriba, o pega cualquier enlace de YouTube / Spotify para agregarlo al instante.</div>`;
+
+    this.container.innerHTML = `
+      <section class="panel-box" aria-labelledby="url-importer-heading">
+        <h2 id="url-importer-heading" class="section-title" style="margin-bottom:6px;">Pegar enlace de YouTube, Spotify o Audio directo</h2>
+        <p class="section-meta" style="margin:0 0 12px;">
+          Funciona al instante con enlaces de <code>youtube.com</code>, <code>youtu.be</code>, <code>open.spotify.com</code> o URLs <code>.mp3/.wav/.ogg</code>.
+        </p>
+        <form id="url-import-form" class="inline-form">
+          <div class="input-wrap" style="flex:1 1 280px;">
+            <span class="input-icon">${icon('link')}</span>
+            <input id="url-import-input" class="text-input text-input-with-icon" type="url" placeholder="https://www.youtube.com/watch?v=... o https://open.spotify.com/track/..." />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-import-url">Agregar y Reproducir</button>
+        </form>
+      </section>
+
+      <section class="panel-box" aria-labelledby="unified-search-heading">
+        <div class="section-header">
+          <h2 id="unified-search-heading" class="section-title">Búsqueda Unificada</h2>
+          <div class="chip-row">${tabsHtml}</div>
+        </div>
+        <form id="unified-search-form" class="inline-form" style="margin-bottom:14px;">
+          <div class="input-wrap" style="flex:1 1 260px;">
+            <span class="input-icon">${icon('search')}</span>
+            <input id="search-query-input" class="text-input text-input-with-icon" type="search" value="${escapeHtml(this.searchQuery)}" placeholder="Buscar canciones, artistas o álbumes..." />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-run-search">Buscar</button>
+        </form>
+
+        ${
+          !spConnected || !hasYtKey
+            ? `<div class="notice-banner" style="margin-bottom:14px;">
+                <div>
+                  Estado: ${spConnected ? 'Spotify conectado' : 'Spotify sin conectar'} · ${hasYtKey ? 'YouTube Data API activa' : 'YouTube solo por enlace directo (falta API Key para búsqueda)'}.
+                </div>
+                <button type="button" class="btn btn-sm" id="btn-search-connect-banner">Configurar</button>
+              </div>`
+            : ''
+        }
+
+        ${resultsHtml}
+      </section>
+    `;
+
+    this.container.querySelector('#url-import-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = this.container.querySelector('#url-import-input');
+      const btn = this.container.querySelector('#btn-import-url');
+      const raw = input?.value || '';
+      if (!raw.trim()) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await importFromUrl(raw);
+        showToast(res.message, 'success');
+        if (input) input.value = '';
+        if (res.tracks.length) {
+          engine.setQueueAndPlay(res.tracks, 0);
+        }
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    this.container.querySelector('#unified-search-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.searchQuery = this.container.querySelector('#search-query-input')?.value || '';
+      this._executeUnifiedSearch();
+    });
+
+    this.container.querySelectorAll('[data-search-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.searchSource = btn.getAttribute('data-search-tab');
+        this.render();
+        if (this.searchQuery.trim()) {
+          this._executeUnifiedSearch();
+        }
+      });
+    });
+
+    this.container.querySelector('#btn-search-connect-banner')?.addEventListener('click', openConnectServicesModal);
+    this.container.querySelector('#btn-search-open-connect')?.addEventListener('click', openConnectServicesModal);
+
+    if (this.searchResults.length) {
+      this._bindTrackTableEvents(this.searchResults);
+    }
+  }
+
+  async _executeUnifiedSearch() {
+    const q = this.searchQuery.trim();
+    if (!q) {
+      this.searchResults = [];
+      this.searchError = '';
+      this.render();
+      return;
+    }
+
+    this.searchBusy = true;
+    this.searchError = '';
+    this.render();
+
+    const qLower = q.toLowerCase();
+    const state = store.getState();
+    const collected = [];
+    const errors = [];
+
+    if (this.searchSource === 'all' || this.searchSource === 'local') {
+      const localMatches = state.tracks.filter(
+        (t) =>
+          (t.source === 'local' || t.source === 'studio') &&
+          (t.title.toLowerCase().includes(qLower) ||
+            t.artist.toLowerCase().includes(qLower) ||
+            (t.album || '').toLowerCase().includes(qLower))
+      );
+      collected.push(...localMatches);
+    }
+
+    if (this.searchSource === 'all' || this.searchSource === 'spotify') {
+      if (isSpotifyConnected()) {
+        try {
+          const sp = await searchSpotifyTracks(q, 10);
+          store.addTracks(sp);
+          collected.push(...sp);
+        } catch (err) {
+          errors.push(`Spotify: ${err.message}`);
+        }
+      } else if (this.searchSource === 'spotify') {
+        errors.push('Conecta tu cuenta de Spotify para buscar en el catálogo oficial.');
+      }
+    }
+
+    if (this.searchSource === 'all' || this.searchSource === 'youtube') {
+      const ytKey = state.credentials.youtubeApiKey;
+      if (ytKey) {
+        try {
+          const yt = await searchYouTube(q, ytKey, 10);
+          store.addTracks(yt);
+          collected.push(...yt);
+        } catch (err) {
+          errors.push(`YouTube: ${err.message}`);
+        }
+      } else if (this.searchSource === 'youtube') {
+        errors.push('Agrega tu YouTube Data API v3 Key para buscar por texto, o pega un enlace arriba.');
+      }
+    }
+
+    this.searchBusy = false;
+    this.searchResults = collected;
+    this.searchError = collected.length === 0 && errors.length ? errors.join(' · ') : '';
+    this.render();
+  }
+
+  _renderLibrary() {
+    const state = store.getState();
+    const favSet = new Set(state.favorites);
+    const q = this.libraryQuery.trim().toLowerCase();
+
+    let tracks = state.tracks.filter((t) => {
+      if (this.librarySourceFilter !== 'all' && t.source !== this.librarySourceFilter) return false;
+      if (this.libraryFavOnly && !favSet.has(t.id)) return false;
+      if (q) {
+        const hay = `${t.title} ${t.artist} ${t.album || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (this.librarySort === 'title') {
+      tracks = [...tracks].sort((a, b) => a.title.localeCompare(b.title));
+    } else if (this.librarySort === 'artist') {
+      tracks = [...tracks].sort((a, b) => a.artist.localeCompare(b.artist));
+    }
+
+    const filterButtons = [
+      { id: 'all', label: 'Todos' },
+      { id: 'local', label: 'Local' },
+      { id: 'youtube', label: 'YouTube' },
+      { id: 'spotify', label: 'Spotify' },
+      { id: 'studio', label: 'Estudio' },
+    ]
+      .map(
+        (f) =>
+          `<button type="button" class="chip ${this.librarySourceFilter === f.id ? 'is-active' : ''}" data-lib-source="${f.id}">${f.label}</button>`
+      )
+      .join('');
+
+    this.container.innerHTML = `
+      <div class="section-header" style="margin-bottom:16px;">
+        <div class="chip-row">
+          ${filterButtons}
+          <button type="button" class="chip ${this.libraryFavOnly ? 'is-active' : ''}" id="btn-lib-fav-only">
+            ${icon(this.libraryFavOnly ? 'heartFilled' : 'heart')} Favoritos (${state.favorites.length})
+          </button>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <input id="library-filter-input" class="text-input" style="width:210px;" type="search" value="${escapeHtml(this.libraryQuery)}" placeholder="Filtrar biblioteca..." />
+          <select id="library-sort-select" class="select-input" style="width:155px;" aria-label="Ordenar biblioteca">
+            <option value="recent" ${this.librarySort === 'recent' ? 'selected' : ''}>Orden original</option>
+            <option value="title" ${this.librarySort === 'title' ? 'selected' : ''}>Título A–Z</option>
+            <option value="artist" ${this.librarySort === 'artist' ? 'selected' : ''}>Artista A–Z</option>
+          </select>
+        </div>
+      </div>
+      ${this._renderTrackTable(tracks, {
+        emptyMessage: 'No hay pistas que coincidan con los filtros actuales.',
+        allowDelete: true,
+      })}
+    `;
+
+    this.container.querySelectorAll('[data-lib-source]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.librarySourceFilter = btn.getAttribute('data-lib-source');
+        this.render();
+      });
+    });
+
+    this.container.querySelector('#btn-lib-fav-only')?.addEventListener('click', () => {
+      this.libraryFavOnly = !this.libraryFavOnly;
+      this.render();
+    });
+
+    this.container.querySelector('#library-filter-input')?.addEventListener('input', (e) => {
+      this.libraryQuery = e.target.value;
+      const cursor = e.target.selectionStart;
+      this.render();
+      const restored = this.container.querySelector('#library-filter-input');
+      if (restored) {
+        restored.focus();
+        restored.setSelectionRange(cursor, cursor);
+      }
+    });
+
+    this.container.querySelector('#library-sort-select')?.addEventListener('change', (e) => {
+      this.librarySort = e.target.value;
+      this.render();
+    });
+
+    this._bindTrackTableEvents(tracks);
+  }
+
+  async _renderUpload() {
+    const localTracks = store.getState().tracks.filter((t) => t.source === 'local');
+    let totalBytes = 0;
+    try {
+      const files = await listAudioFiles();
+      totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+    } catch {
+      totalBytes = localTracks.reduce((sum, t) => sum + (t.fileSize || 0), 0);
+    }
+    const mb = (totalBytes / (1024 * 1024)).toFixed(1);
+
+    this.container.innerHTML = `
+      <div class="dropzone" id="local-dropzone" tabindex="0" role="button" aria-label="Seleccionar archivos de audio locales">
+        <div class="dropzone-icon">${icon('upload')}</div>
+        <div>
+          <div style="font-size:16px;font-weight:700;">Arrastra tus archivos de música aquí</div>
+          <div class="section-meta" style="margin-top:4px;">
+            MP3, FLAC, WAV, OGG, M4A · Se guardan de forma privada en tu navegador (IndexedDB) y suenan 100% sin anuncios ni conexión
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-pick-local-files">Elegir archivos de audio</button>
+        <input type="file" id="local-file-input" class="sr-only" multiple accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac,.opus" />
+      </div>
+
+      <div class="section-header">
+        <h2 class="section-title">Archivos Locales Guardados (${localTracks.length})</h2>
+        <span class="section-meta">${mb} MB almacenados en tu navegador</span>
+      </div>
+
+      ${this._renderTrackTable(localTracks, {
+        emptyMessage: 'Aún no has cargado archivos locales. Sube cualquier MP3 o WAV para escucharlo con el ecualizador.',
+        allowDelete: true,
+      })}
+    `;
+
+    const dropzone = this.container.querySelector('#local-dropzone');
+    const fileInput = this.container.querySelector('#local-file-input');
+    const pickBtn = this.container.querySelector('#btn-pick-local-files');
+
+    const handleFiles = async (fileList) => {
+      if (!fileList || !fileList.length) return;
+      try {
+        const added = await importLocalFiles(fileList);
+        showToast(`Se cargaron ${added.length} archivo(s) local(es) sin publicidad.`, 'success');
+        if (added.length) {
+          engine.setQueueAndPlay(added, 0);
+        }
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+
+    pickBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput?.click();
+    });
+
+    dropzone?.addEventListener('click', () => fileInput?.click());
+    dropzone?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput?.click();
+      }
+    });
+
+    fileInput?.addEventListener('change', (e) => {
+      handleFiles(e.target.files);
+      e.target.value = '';
+    });
+
+    dropzone?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+    dropzone?.addEventListener('dragleave', () => {
+      dropzone.classList.remove('is-dragover');
+    });
+    dropzone?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      handleFiles(e.dataTransfer?.files);
+    });
+
+    this._bindTrackTableEvents(localTracks);
+  }
+
+  _renderPlaylist(playlistId) {
+    const state = store.getState();
+    const pl = state.playlists.find((p) => p.id === playlistId);
+    if (!pl) {
+      this.container.innerHTML = '<div class="empty-state">Playlist no encontrada.</div>';
+      return;
+    }
+
+    const trackMap = new Map(state.tracks.map((t) => [t.id, t]));
+    const tracks = pl.trackIds.map((id) => trackMap.get(id)).filter(Boolean);
+    const totalDur = tracks.reduce((acc, t) => acc + (t.duration || 0), 0);
+    const cover = tracks[0]?.cover || '/covers/cover_amber_vinyl.png';
+
+    this.container.innerHTML = `
+      <section class="hero-banner">
+        <img class="hero-art" src="${escapeHtml(cover)}" alt="${escapeHtml(pl.name)}" />
+        <div class="hero-content">
+          <span class="hero-kicker">Playlist Unificada</span>
+          <h2 class="hero-title">${escapeHtml(pl.name)}</h2>
+          <p class="hero-subtitle">
+            ${escapeHtml(pl.description || 'Mezcla personalizada sin publicidad')} · ${tracks.length} pistas · ${formatTime(totalDur)}
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="btn-pl-play-all" ${tracks.length ? '' : 'disabled'}>${icon('play')} Reproducir todo</button>
+            <button type="button" class="btn" id="btn-pl-add-tracks">${icon('plus')} Agregar canciones</button>
+            <button type="button" class="btn btn-ghost" id="btn-pl-rename">Renombrar</button>
+            <button type="button" class="btn btn-danger" id="btn-pl-delete">Eliminar</button>
+          </div>
+        </div>
+      </section>
+
+      ${this._renderTrackTable(tracks, {
+        emptyMessage: 'Esta playlist está vacía. Usa "Agregar canciones" para sumar pistas de cualquier fuente.',
+        playlistId: pl.id,
+      })}
+    `;
+
+    this.container.querySelector('#btn-pl-play-all')?.addEventListener('click', () => {
+      if (tracks.length) engine.setQueueAndPlay(tracks, 0);
+    });
+    this.container.querySelector('#btn-pl-add-tracks')?.addEventListener('click', () => {
+      openPickTracksForPlaylistModal(pl.id);
+    });
+    this.container.querySelector('#btn-pl-rename')?.addEventListener('click', () => {
+      openPlaylistModal(pl.id);
+    });
+    this.container.querySelector('#btn-pl-delete')?.addEventListener('click', () => {
+      store.deletePlaylist(pl.id);
+      showToast(`Playlist "${pl.name}" eliminada.`, 'info');
+      this.navigate('home');
+    });
+
+    this._bindTrackTableEvents(tracks);
+  }
+}
+
+export const views = new ViewsController();

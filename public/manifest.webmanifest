@@ -1,0 +1,25 @@
+{
+  "name": "Sonora — Reproductor de Música Sin Publicidad",
+  "short_name": "Sonora",
+  "description": "Reproductor de música unificado sin publicidad propia para Spotify, YouTube y audio local.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#141210",
+  "theme_color": "#141210",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
