@@ -189,6 +189,21 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/api/config') {
+      let fileConfig = {};
+      try {
+        const raw = await fs.readFile(path.join(__dirname, 'sonora.config.json'), 'utf8');
+        fileConfig = JSON.parse(raw) || {};
+      } catch {
+        // Optional config file does not exist
+      }
+      sendJson(res, 200, {
+        spotifyClientId: String(process.env.SPOTIFY_CLIENT_ID || fileConfig.spotifyClientId || '').trim(),
+        youtubeApiKey: String(process.env.YOUTUBE_API_KEY || fileConfig.youtubeApiKey || '').trim(),
+      });
+      return;
+    }
+
     if (pathname === '/api/oembed/youtube') {
       await handleOEmbedProxy(reqUrl, res, 'youtube');
       return;

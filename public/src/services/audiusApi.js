@@ -1,6 +1,7 @@
 const APP_NAME = 'Sonora';
 const DEFAULT_HOST = 'https://discoveryprovider.audius.co';
 let cachedHost = null;
+const trendingCache = new Map();
 
 async function getAudiusHost() {
   if (cachedHost) return cachedHost;
@@ -46,23 +47,41 @@ export function normalizeAudiusTrack(item, host = DEFAULT_HOST) {
   };
 }
 
-export async function getAudiusTrending(genre = '', limit = 15) {
+export async function getAudiusTrending(genre = 'all', limit = 15) {
+  const cleanGenre = (genre || 'all').trim() || 'all';
+  const cacheKey = `${cleanGenre}:${limit}`;
+  if (trendingCache.has(cacheKey)) {
+    return trendingCache.get(cacheKey);
+  }
+
   const host = await getAudiusHost();
   const params = new URLSearchParams({
     app_name: APP_NAME,
     limit: String(limit),
   });
-  if (genre && genre !== 'all') {
-    params.set('genre', genre);
+  if (cleanGenre !== 'all') {
+    params.set('genre', cleanGenre);
   }
+
   const resp = await fetch(`${host}/v1/tracks/trending?${params.toString()}`, {
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) {
     throw new Error(`No se pudieron cargar tendencias de Audius (${resp.status}).`);
   }
+
   const data = await resp.json();
-  return (data.data || []).map((item) => normalizeAudiusTrack(item, host)).filter(Boolean);
+  let tracks = (data.data || []).map((item) => normalizeAudiusTrack(item, host)).filter(Boolean);
+
+  // Fallback to search if a specific genre shelf has no trending entries
+  if (tracks.length === 0 && cleanGenre !== 'all') {
+    tracks = await searchAudiusTracks(cleanGenre, limit);
+  }
+
+  if (tracks.length > 0) {
+    trendingCache.set(cacheKey, tracks);
+  }
+  return tracks;
 }
 
 export async function searchAudiusTracks(query, limit = 15) {

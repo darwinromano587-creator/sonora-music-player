@@ -1,8 +1,13 @@
 import { store } from './storage/stateStore.js';
 import { audioGraph } from './player/audioGraph.js';
 import { engine } from './player/engine.js';
-import { handleSpotifyCallback, isSpotifyConnected } from './services/spotifyAuth.js';
-import { getCurrentUserProfile } from './services/spotifyApi.js';
+import { handleSpotifyCallback, isSpotifyConnected, startSpotifyLogin } from './services/spotifyAuth.js';
+import {
+  getCurrentUserProfile,
+  getLikedTracks,
+  getPlaylistTracks,
+  getUserPlaylists,
+} from './services/spotifyApi.js';
 import { escapeHtml, icon } from './ui/icons.js';
 import { showToast } from './ui/toast.js';
 import { closeModal, openConnectServicesModal, openPlaylistModal } from './ui/modals.js';
@@ -55,11 +60,83 @@ function renderServiceDots() {
 
   if (spDot) {
     spDot.classList.toggle('is-spotify-on', spConnected);
-    spDot.title = spConnected ? 'Spotify conectado' : 'Spotify desconectado';
+    spDot.title = spConnected ? 'Spotify conectado' : 'Clic para conectar Spotify';
   }
   if (ytDot) {
     ytDot.classList.toggle('is-youtube-on', true);
-    ytDot.title = ytKeySet ? 'YouTube conectado (API + Enlaces)' : 'YouTube activo por enlaces';
+    ytDot.title = ytKeySet ? 'YouTube conectado (API + Enlaces)' : 'Clic para iniciar sesión en YouTube';
+  }
+}
+
+export async function connectSpotifySmart() {
+  const { spotifyClientId } = store.getState().credentials;
+  if (!isSpotifyConnected() && (spotifyClientId || '').trim()) {
+    try {
+      await startSpotifyLogin(spotifyClientId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+  openConnectServicesModal('spotify');
+}
+
+async function loadRuntimeConfig() {
+  try {
+    const resp = await fetch('/api/config', { cache: 'no-store' });
+    if (!resp.ok) return;
+    const cfg = await resp.json();
+    const cur = store.getState().credentials;
+    const patch = {};
+    if (cfg.spotifyClientId && !cur.spotifyClientId) {
+      patch.spotifyClientId = cfg.spotifyClientId;
+    }
+    if (cfg.youtubeApiKey && !cur.youtubeApiKey) {
+      patch.youtubeApiKey = cfg.youtubeApiKey;
+    }
+    if (Object.keys(patch).length > 0) {
+      store.updateCredentials(patch);
+    }
+  } catch {
+    // Optional config endpoint unavailable offline
+  }
+}
+
+async function autoSyncSpotifyLibrary() {
+  try {
+    await getCurrentUserProfile().catch(() => null);
+    showToast('Spotify conectado. Importando tus canciones y playlists automáticamente...', 'info');
+    let importedCount = 0;
+
+    const liked = await getLikedTracks(25).catch(() => []);
+    if (liked.length) {
+      store.addTracks(liked);
+      importedCount += liked.length;
+    }
+
+    const pls = await getUserPlaylists(3).catch(() => []);
+    const existingNames = new Set(store.getState().playlists.map((p) => p.name));
+    for (const pl of pls) {
+      const tracks = await getPlaylistTracks(pl.id, 20).catch(() => []);
+      if (tracks.length) {
+        store.addTracks(tracks);
+        const plName = `Spotify: ${pl.name}`;
+        if (!existingNames.has(plName)) {
+          store.createPlaylist(plName, pl.description, tracks.map((t) => t.id));
+          existingNames.add(plName);
+        }
+        importedCount += tracks.length;
+      }
+    }
+
+    showToast(
+      importedCount > 0
+        ? `Spotify sincronizado: ${importedCount} canciones agregadas a tu biblioteca.`
+        : 'Spotify conectado correctamente con PKCE.',
+      'success'
+    );
+  } catch {
+    showToast('Spotify conectado correctamente.', 'success');
   }
 }
 
@@ -147,12 +224,25 @@ async function bootstrap() {
     });
   }
 
+  document.addEventListener(
+    'error',
+    (e) => {
+      const target = e.target;
+      if (target && target.tagName === 'IMG' && !target.dataset.fallbackApplied) {
+        target.dataset.fallbackApplied = '1';
+        target.src = '/covers/cover_analog_pulse.png';
+      }
+    },
+    true
+  );
+
+  await loadRuntimeConfig();
+
   // Handle Spotify OAuth 2.0 PKCE Callback if returning from accounts.spotify.com
   try {
     const token = await handleSpotifyCallback();
     if (token) {
-      await getCurrentUserProfile().catch(() => null);
-      showToast('Spotify conectado correctamente con PKCE.', 'success');
+      autoSyncSpotifyLibrary();
     }
   } catch (err) {
     showToast(err.message || 'Error completando acceso a Spotify.', 'error');
@@ -184,8 +274,11 @@ async function bootstrap() {
   document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-mobile-theme-toggle')?.addEventListener('click', toggleTheme);
 
-  document.getElementById('btn-connect-services')?.addEventListener('click', openConnectServicesModal);
-  document.getElementById('btn-topbar-connect')?.addEventListener('click', openConnectServicesModal);
+  document.getElementById('btn-connect-services')?.addEventListener('click', () => openConnectServicesModal());
+  document.getElementById('btn-topbar-connect')?.addEventListener('click', () => openConnectServicesModal());
+  document.getElementById('btn-quick-spotify')?.addEventListener('click', connectSpotifySmart);
+  document.getElementById('btn-quick-youtube')?.addEventListener('click', () => openConnectServicesModal('youtube'));
+
   document.getElementById('btn-mobile-panel-shortcut')?.addEventListener('click', () => {
     rightPanel.toggleOpen();
   });
@@ -222,7 +315,7 @@ async function bootstrap() {
       if (detail.source === 'spotify' && !isSpotifyConnected()) {
         showToast(detail.message, 'error', {
           label: 'Conectar',
-          onClick: openConnectServicesModal,
+          onClick: () => openConnectServicesModal('spotify'),
         });
       } else {
         showToast(detail.message, 'error');

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sonora-shell-v2';
+const CACHE_NAME = 'sonora-shell-v3';
 
 const PRECACHE_URLS = [
   '/',
