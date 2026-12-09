@@ -18,6 +18,7 @@ class RightPanelController {
     this.queuePane = document.getElementById('right-pane-queue');
     this.eqPane = document.getElementById('right-pane-eq');
     this.ytDockWrap = document.getElementById('yt-dock-wrap');
+    this.spotifyDockWrap = document.getElementById('spotify-dock-wrap');
     this.stageArtWrap = document.getElementById('stage-artwork-wrap');
     this.visualizerWrap = document.getElementById('stage-visualizer-wrap');
     this.canvas = document.getElementById('audio-visualizer');
@@ -37,7 +38,11 @@ class RightPanelController {
         this.setOpen(true);
         this.setTab('stage');
       }
-      if (['state', 'trackChange', 'queue', 'sleepTimer'].includes(eventType)) {
+      if (eventType === 'embedMode' && engine.spotifyEmbedActive) {
+        this.setOpen(true);
+        this.setTab('stage');
+      }
+      if (['state', 'trackChange', 'queue', 'sleepTimer', 'embedMode'].includes(eventType)) {
         this.render();
       }
     });
@@ -89,15 +94,22 @@ class RightPanelController {
     });
 
     const isYouTube = engine.activeSource === 'youtube' && Boolean(engine.currentTrack);
-    // Keep official YouTube IFrame clearly visible (>=280x168px) whenever YouTube is active
+    const isSpotifyEmbed =
+      engine.activeSource === 'spotify' &&
+      Boolean(engine.currentTrack) &&
+      engine.adapters.spotify.isEmbedActive();
+
+    // Keep official YouTube IFrame & Spotify Embed visible when active
     this.ytDockWrap?.classList.toggle('is-collapsed', !isYouTube);
+    this.spotifyDockWrap?.classList.toggle('is-collapsed', !isSpotifyEmbed);
 
     if (this.stagePane) this.stagePane.hidden = this.activeTab !== 'stage';
     if (this.queuePane) this.queuePane.hidden = this.activeTab !== 'queue';
     if (this.eqPane) this.eqPane.hidden = this.activeTab !== 'eq';
 
-    if (this.stageArtWrap) this.stageArtWrap.hidden = isYouTube;
-    if (this.visualizerWrap) this.visualizerWrap.hidden = isYouTube;
+    const hideStaticStage = isYouTube || isSpotifyEmbed;
+    if (this.stageArtWrap) this.stageArtWrap.hidden = hideStaticStage;
+    if (this.visualizerWrap) this.visualizerWrap.hidden = hideStaticStage;
   }
 
   renderStageMeta() {

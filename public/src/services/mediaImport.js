@@ -53,58 +53,67 @@ export async function importFromUrl(rawUrl) {
     }
   }
 
-  // 2. Spotify URL
+  // 2. Spotify URL (track, album, or playlist — works with or without account!)
   const sp = parseSpotifyUrl(input);
   if (sp) {
-    if (sp.type === 'track') {
-      let track = null;
-      if (isSpotifyConnected()) {
-        try {
-          track = await fetchSpotifyTrackById(sp.id);
-        } catch {
-          track = null;
+    if (sp.type === 'track' && isSpotifyConnected()) {
+      try {
+        const apiTrack = await fetchSpotifyTrackById(sp.id);
+        if (apiTrack) {
+          apiTrack.spotifyType = 'track';
+          store.addTracks([apiTrack]);
+          return { tracks: [apiTrack], message: `Agregado desde Spotify: ${apiTrack.title}` };
         }
+      } catch {
+        // Fallback to oEmbed below
       }
-      if (!track) {
-        let title = 'Pista de Spotify';
-        let cover = '/covers/cover_amber_vinyl.png';
-        try {
-          const resp = await fetch(`/api/oembed/spotify?url=${encodeURIComponent(sp.canonicalUrl)}`);
-          if (resp.ok) {
-            const meta = await resp.json();
-            if (meta.title) title = meta.title;
-            if (meta.thumbnail_url) cover = meta.thumbnail_url;
-          }
-        } catch {
-          // Use fallback metadata
-        }
-        track = {
-          id: `spotify-${sp.id}`,
-          spotifyId: sp.id,
-          spotifyUri: `spotify:track:${sp.id}`,
-          title,
-          artist: 'Spotify (conecta tu cuenta para reproducir)',
-          album: 'Spotify',
-          duration: 180,
-          cover,
-          source: 'spotify',
-          externalUrl: sp.canonicalUrl,
-        };
-      }
-      store.addTracks([track]);
-      return { tracks: [track], message: `Agregado desde Spotify: ${track.title}` };
     }
 
-    if (sp.type === 'playlist') {
-      if (!isSpotifyConnected()) {
-        throw new Error('Conecta tu cuenta de Spotify en "Conectar Servicios" para importar playlists completas.');
+    if (sp.type === 'playlist' && isSpotifyConnected()) {
+      try {
+        const tracks = await getPlaylistTracks(sp.id);
+        if (tracks.length) {
+          store.addTracks(tracks);
+          return { tracks, message: `Se importaron ${tracks.length} canciones desde Spotify.` };
+        }
+      } catch {
+        // Fallback to oEmbed playlist card below
       }
-      const tracks = await getPlaylistTracks(sp.id);
-      store.addTracks(tracks);
-      return { tracks, message: `Se importaron ${tracks.length} canciones desde Spotify.` };
     }
 
-    throw new Error('Por ahora puedes pegar enlaces de canciones o playlists de Spotify.');
+    const typeLabels = {
+      track: 'Pista de Spotify',
+      album: 'Álbum de Spotify',
+      playlist: 'Playlist de Spotify',
+    };
+    let title = typeLabels[sp.type] || 'Spotify';
+    let cover = '/covers/cover_amber_vinyl.png';
+    try {
+      const resp = await fetch(`/api/oembed/spotify?url=${encodeURIComponent(sp.canonicalUrl)}`);
+      if (resp.ok) {
+        const meta = await resp.json();
+        if (meta.title) title = meta.title;
+        if (meta.thumbnail_url) cover = meta.thumbnail_url;
+      }
+    } catch {
+      // Fallback metadata works offline
+    }
+
+    const track = {
+      id: `spotify-${sp.type}-${sp.id}`,
+      spotifyId: sp.id,
+      spotifyType: sp.type,
+      spotifyUri: `spotify:${sp.type}:${sp.id}`,
+      title,
+      artist: 'Spotify (modo gratuito oficial)',
+      album: typeLabels[sp.type] || 'Spotify',
+      duration: sp.type === 'track' ? 180 : 0,
+      cover,
+      source: 'spotify',
+      externalUrl: sp.canonicalUrl,
+    };
+    store.addTracks([track]);
+    return { tracks: [track], message: `Agregado desde Spotify: ${track.title}` };
   }
 
   // 3. Direct Audio File URL

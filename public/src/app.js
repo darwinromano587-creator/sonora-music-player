@@ -6,8 +6,8 @@ import { getCurrentUserProfile } from './services/spotifyApi.js';
 import { escapeHtml, icon } from './ui/icons.js';
 import { showToast } from './ui/toast.js';
 import { closeModal, openConnectServicesModal, openPlaylistModal } from './ui/modals.js';
-import { rightPanel } from './ui/rightPanel.js?v=2';
-import { initPlayerBar } from './ui/playerBar.js?v=2';
+import { rightPanel } from './ui/rightPanel.js';
+import { initPlayerBar } from './ui/playerBar.js';
 import { views } from './ui/views.js';
 
 function applyTheme(theme) {
@@ -229,6 +229,8 @@ async function bootstrap() {
       }
     } else if (eventType === 'sleepExpired') {
       showToast('Temporizador de apagado completado. Reproducción pausada.', 'info');
+    } else if (eventType === 'embedHint') {
+      showToast('Usa el botón ▶ dentro del reproductor oficial de Spotify en el panel derecho.', 'info');
     }
   });
 }

@@ -2,6 +2,7 @@ import { store } from '../storage/stateStore.js';
 import { audioGraph } from './audioGraph.js';
 import { SynthAdapter } from './synthAdapter.js';
 import { LocalAdapter } from './localAdapter.js';
+import { StreamAdapter } from './streamAdapter.js';
 import { YouTubeAdapter } from './youtubeAdapter.js';
 import { SpotifyAdapter } from './spotifyAdapter.js';
 
@@ -10,12 +11,15 @@ class PlayerEngine {
     this.adapters = {
       studio: new SynthAdapter(),
       local: new LocalAdapter(),
+      audius: new StreamAdapter(),
+      radio: new StreamAdapter(),
       youtube: new YouTubeAdapter(),
       spotify: new SpotifyAdapter(),
     };
 
     this.activeSource = null;
     this.currentTrack = null;
+    this.spotifyEmbedActive = false;
     this.queue = [...store.getState().tracks];
     this.queueIndex = 0;
     this.isPlaying = false;
@@ -57,6 +61,11 @@ class PlayerEngine {
       };
     });
 
+    this.adapters.spotify.onEmbedMode = (active, track) => {
+      this.spotifyEmbedActive = Boolean(active);
+      this._emit('embedMode', { active: this.spotifyEmbedActive, track });
+    };
+
     this._syncAudioVolume();
     this._setupMediaSessionHandlers();
   }
@@ -84,12 +93,15 @@ class PlayerEngine {
     if (this.activeSource) {
       this._getAdapter(this.activeSource).stop(false);
     }
+    this.spotifyEmbedActive = false;
     this.isPlaying = false;
   }
 
   _syncAudioVolume() {
     const effective = this.muted ? 0 : this.volume;
     audioGraph.setVolume(effective);
+    this.adapters.audius.setVolume(effective);
+    this.adapters.radio.setVolume(effective);
     this.adapters.youtube.setVolume(effective);
     this.adapters.spotify.setVolume(effective);
   }
@@ -193,9 +205,12 @@ class PlayerEngine {
     try {
       await adapter.load(track);
       this._syncAudioVolume();
-      await adapter.play();
+      const isEmbed = source === 'spotify' && adapter.isEmbedActive?.();
+      if (!isEmbed) {
+        await adapter.play();
+      }
       this.isLoading = false;
-      this.isPlaying = true;
+      this.isPlaying = !isEmbed;
       store.recordHistory(track.id);
       this._updateMediaSessionMetadata(track);
       this._emit('state');
@@ -216,6 +231,11 @@ class PlayerEngine {
       if (first) {
         await this.playTrack(first);
       }
+      return;
+    }
+
+    if (this.activeSource === 'spotify' && this.spotifyEmbedActive) {
+      this._emit('embedHint');
       return;
     }
 

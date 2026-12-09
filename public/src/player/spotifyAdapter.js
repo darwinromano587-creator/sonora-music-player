@@ -1,4 +1,5 @@
-import { getValidSpotifyToken } from '../services/spotifyAuth.js';
+import { store } from '../storage/stateStore.js';
+import { getValidSpotifyToken, isSpotifyConnected } from '../services/spotifyAuth.js';
 import { startPlaybackOnDevice } from '../services/spotifyApi.js';
 
 let sdkLoadPromise = null;
@@ -45,6 +46,8 @@ export class SpotifyAdapter {
     this.deviceId = null;
     this.initPromise = null;
     this.track = null;
+    this.mode = 'sdk'; // 'sdk' | 'embed'
+    this.embedActive = false;
     this.volume = 0.8;
     this.playing = false;
     this.positionMs = 0;
@@ -56,6 +59,64 @@ export class SpotifyAdapter {
     this.onEnded = null;
     this.onStateChange = null;
     this.onError = null;
+    this.onEmbedMode = null;
+  }
+
+  isEmbedActive() {
+    return this.embedActive;
+  }
+
+  _shouldUseSdk(track) {
+    const type = track?.spotifyType || 'track';
+    if (type !== 'track') return false;
+    if (!isSpotifyConnected()) return false;
+    const profile = store.getState().credentials.spotifyProfile;
+    return profile?.product === 'premium';
+  }
+
+  _mountEmbed(track) {
+    const slot = document.getElementById('spotify-embed-slot');
+    if (!slot) {
+      throw new Error('Contenedor del reproductor oficial de Spotify no encontrado.');
+    }
+
+    const type = ['track', 'album', 'playlist'].includes(track.spotifyType)
+      ? track.spotifyType
+      : 'track';
+    const rawId = track.spotifyId || String(track.spotifyUri || '').split(':').pop();
+    if (!rawId) {
+      throw new Error('No se encontró un ID válido de Spotify.');
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.src = `https://open.spotify.com/embed/${type}/${encodeURIComponent(rawId)}?utm_source=generator&theme=0`;
+    iframe.width = '100%';
+    iframe.height = '352';
+    iframe.frameBorder = '0';
+    iframe.allowFullscreen = true;
+    iframe.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
+    iframe.loading = 'lazy';
+    iframe.title = `Reproductor oficial de Spotify: ${track.title || type}`;
+
+    slot.innerHTML = '';
+    slot.appendChild(iframe);
+
+    this.mode = 'embed';
+    this.embedActive = true;
+    this.playing = false;
+    this.onEmbedMode?.(true, track);
+    this.onStateChange?.(false);
+  }
+
+  _clearEmbed() {
+    const slot = document.getElementById('spotify-embed-slot');
+    if (slot) {
+      slot.innerHTML = '';
+    }
+    if (this.embedActive) {
+      this.embedActive = false;
+      this.onEmbedMode?.(false, null);
+    }
   }
 
   async _ensurePlayer() {
@@ -64,7 +125,7 @@ export class SpotifyAdapter {
 
     const token = await getValidSpotifyToken();
     if (!token) {
-      throw new Error('Conecta tu cuenta de Spotify en "Conectar Servicios" para reproducir pistas de Spotify.');
+      throw new Error('No hay sesión de Spotify.');
     }
 
     this.initPromise = (async () => {
@@ -94,14 +155,11 @@ export class SpotifyAdapter {
         });
 
         player.addListener('authentication_error', ({ message }) => {
-          this.onError?.(`Sesión de Spotify expirada o inválida: ${message}`);
-          reject(new Error(message));
+          reject(new Error(`Sesión de Spotify expirada o inválida: ${message}`));
         });
 
         player.addListener('account_error', () => {
-          const msg = 'La reproducción completa con el SDK oficial de Spotify requiere una cuenta Spotify Premium.';
-          this.onError?.(msg);
-          reject(new Error(msg));
+          reject(new Error('SPOTIFY_PREMIUM_REQUIRED'));
         });
 
         player.addListener('playback_error', ({ message }) => {
@@ -109,7 +167,7 @@ export class SpotifyAdapter {
         });
 
         player.addListener('player_state_changed', (state) => {
-          if (!state) return;
+          if (!state || this.mode !== 'sdk') return;
           const prevPlaying = this.playing;
           this.playing = !state.paused;
           this.positionMs = state.position || 0;
@@ -162,29 +220,52 @@ export class SpotifyAdapter {
   }
 
   async load(track) {
-    if (!track?.spotifyUri) {
-      throw new Error('Pista de Spotify sin URI válido.');
+    if (!track?.spotifyUri && !track?.spotifyId) {
+      throw new Error('Pista de Spotify sin identificador válido.');
     }
     this.track = track;
     this.positionMs = 0;
     this.durationMs = (track.duration || 180) * 1000;
     this.endedEmittedForTrack = false;
 
-    const deviceId = await this._ensurePlayer();
-    await startPlaybackOnDevice(deviceId, track.spotifyUri);
-    this.playing = true;
-    this.lastSyncAt = Date.now();
-    this._startPolling();
-    this.onStateChange?.(true);
+    if (this._shouldUseSdk(track)) {
+      try {
+        this._clearEmbed();
+        this.mode = 'sdk';
+        const deviceId = await this._ensurePlayer();
+        await startPlaybackOnDevice(deviceId, track.spotifyUri);
+        this.playing = true;
+        this.lastSyncAt = Date.now();
+        this._startPolling();
+        this.onStateChange?.(true);
+        return;
+      } catch (err) {
+        if (err?.message === 'SPOTIFY_PREMIUM_REQUIRED' || String(err?.message).toLowerCase().includes('premium')) {
+          this._mountEmbed(track);
+          return;
+        }
+        // Fallback smoothly to official Spotify Free Embed if SDK cannot connect
+        this._mountEmbed(track);
+        return;
+      }
+    }
+
+    this._mountEmbed(track);
   }
 
   async play() {
+    if (this.mode === 'embed') {
+      return;
+    }
     if (this.player) {
       await this.player.resume();
     }
   }
 
   pause() {
+    if (this.mode === 'embed') {
+      return;
+    }
     if (this.player) {
       this.player.pause();
     }
@@ -192,6 +273,7 @@ export class SpotifyAdapter {
   }
 
   seek(seconds) {
+    if (this.mode === 'embed') return;
     if (this.player) {
       const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
       this.positionMs = ms;
@@ -210,6 +292,7 @@ export class SpotifyAdapter {
   stop(emitState = true) {
     this._stopPolling();
     this.playing = false;
+    this._clearEmbed();
     if (this.player) {
       try {
         this.player.pause();
@@ -223,12 +306,14 @@ export class SpotifyAdapter {
   }
 
   getCurrentTime() {
+    if (this.mode === 'embed') return 0;
     if (!this.playing) return this.positionMs / 1000;
     const delta = Date.now() - this.lastSyncAt;
     return Math.min(this.getDuration(), (this.positionMs + delta) / 1000);
   }
 
   getDuration() {
+    if (this.mode === 'embed') return this.track?.duration || 0;
     return this.durationMs > 0 ? this.durationMs / 1000 : this.track?.duration || 0;
   }
 }

@@ -25,6 +25,8 @@ const ICONS = {
   panel: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>',
   up: '<svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>',
   down: '<svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+  radio: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>',
+  compass: '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
 };
 
 export function icon(name) {
@@ -53,6 +55,10 @@ export function sourceLabel(source) {
       return 'Spotify';
     case 'youtube':
       return 'YouTube';
+    case 'audius':
+      return 'Audius';
+    case 'radio':
+      return 'Radio';
     case 'local':
       return 'Local';
     case 'studio':
@@ -62,6 +68,8 @@ export function sourceLabel(source) {
 }
 
 export function renderSourceBadge(source) {
-  const safe = ['spotify', 'youtube', 'local', 'studio'].includes(source) ? source : 'studio';
+  const safe = ['spotify', 'youtube', 'audius', 'radio', 'local', 'studio'].includes(source)
+    ? source
+    : 'studio';
   return `<span class="source-badge source-badge--${safe}">${sourceLabel(safe)}</span>`;
 }

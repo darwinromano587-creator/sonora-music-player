@@ -1,10 +1,13 @@
 import { store } from '../storage/stateStore.js';
 import { listAudioFiles } from '../storage/localDb.js';
+import { CURATED_RADIO_STATIONS } from '../data/freeRadioStations.js';
 import { engine } from '../player/engine.js';
 import { importFromUrl, importLocalFiles } from '../services/mediaImport.js';
 import { isSpotifyConnected } from '../services/spotifyAuth.js';
 import { searchSpotifyTracks } from '../services/spotifyApi.js';
 import { searchYouTube } from '../services/youtubeApi.js';
+import { getAudiusTrending, searchAudiusTracks } from '../services/audiusApi.js';
+import { getRadioStationsByTag, searchRadioStations } from '../services/radioApi.js';
 import { escapeHtml, formatTime, icon, renderSourceBadge } from './icons.js';
 import { showToast } from './toast.js';
 import {
@@ -13,6 +16,29 @@ import {
   openPickTracksForPlaylistModal,
   openPlaylistModal,
 } from './modals.js';
+
+const AUDIUS_GENRES = [
+  { id: 'all', label: 'Tendencias' },
+  { id: 'Electronic', label: 'Electrónica' },
+  { id: 'Lo-Fi', label: 'Lo-Fi' },
+  { id: 'Hip-Hop/Rap', label: 'Hip-Hop' },
+  { id: 'Ambient', label: 'Ambient' },
+  { id: 'Pop', label: 'Pop' },
+  { id: 'Rock', label: 'Rock' },
+  { id: 'Latin', label: 'Latino' },
+  { id: 'Jazz', label: 'Jazz' },
+];
+
+const RADIO_TAGS = [
+  { id: 'curated', label: 'Sin Comerciales (Curadas)' },
+  { id: 'lofi', label: 'Lo-Fi' },
+  { id: 'jazz', label: 'Jazz' },
+  { id: 'ambient', label: 'Ambient' },
+  { id: 'classical', label: 'Clásica' },
+  { id: 'electronic', label: 'Electrónica' },
+  { id: 'rock', label: 'Rock' },
+  { id: 'latin', label: 'Latina' },
+];
 
 class ViewsController {
   constructor() {
@@ -27,6 +53,20 @@ class ViewsController {
     this.searchResults = [];
     this.searchBusy = false;
     this.searchError = '';
+
+    this.freeTab = 'audius'; // 'audius' | 'radio'
+    this.audiusGenre = 'all';
+    this.audiusQuery = '';
+    this.audiusTracks = [];
+    this.audiusBusy = false;
+    this.audiusLoaded = false;
+    this.audiusError = '';
+
+    this.radioTag = 'curated';
+    this.radioQuery = '';
+    this.radioStations = [...CURATED_RADIO_STATIONS];
+    this.radioBusy = false;
+    this.radioError = '';
   }
 
   init() {
@@ -78,6 +118,7 @@ class ViewsController {
   _updateNavigationUi() {
     const map = {
       home: 'Inicio',
+      free: 'Descubrir Gratis',
       search: 'Buscar y Agregar',
       library: 'Tu Biblioteca',
       upload: 'Subir Música Local',
@@ -108,6 +149,9 @@ class ViewsController {
     this._updateNavigationUi();
 
     switch (this.route.name) {
+      case 'free':
+        this._renderFree();
+        break;
       case 'search':
         this._renderSearch();
         break;
@@ -146,6 +190,7 @@ class ViewsController {
         const isCurrent = t.id === currentId;
         const isFav = favorites.has(t.id);
         const canDelete = allowDelete && t.source !== 'studio';
+        const durLabel = t.isLive ? 'EN VIVO' : t.duration ? formatTime(t.duration) : '—';
 
         return `
           <div class="track-row ${isCurrent ? 'is-current' : ''}" data-track-id="${escapeHtml(t.id)}" data-track-index="${idx}" role="button" tabindex="0" aria-label="Reproducir ${escapeHtml(t.title)}">
@@ -162,7 +207,7 @@ class ViewsController {
             </div>
             <div class="track-album track-col-album">${escapeHtml(t.album || '—')}</div>
             <div class="track-col-source">${renderSourceBadge(t.source)}</div>
-            <div class="track-duration track-col-duration">${t.duration ? formatTime(t.duration) : '—'}</div>
+            <div class="track-duration track-col-duration">${durLabel}</div>
             <div class="track-actions">
               <button type="button" class="icon-btn ${isFav ? 'is-active' : ''}" data-action="fav" data-id="${escapeHtml(t.id)}" aria-label="Favorito" title="Favorito">
                 ${icon(isFav ? 'heartFilled' : 'heart')}
@@ -209,6 +254,11 @@ class ViewsController {
     if (!table) return;
 
     const trackMap = new Map(tracks.map((t) => [t.id, t]));
+    const ensureStored = (track) => {
+      if (track && !store.getTrackById(track.id)) {
+        store.addTracks([track]);
+      }
+    };
 
     table.addEventListener('click', async (e) => {
       const actionBtn = e.target.closest('[data-action]');
@@ -220,12 +270,15 @@ class ViewsController {
         if (!track) return;
 
         if (action === 'fav') {
+          ensureStored(track);
           const added = store.toggleFavorite(id);
           showToast(added ? 'Agregado a Favoritos.' : 'Quitado de Favoritos.', 'info');
         } else if (action === 'queue') {
+          ensureStored(track);
           engine.addToQueue(track);
           showToast(`"${track.title}" añadida a la cola.`, 'success');
         } else if (action === 'playlist') {
+          ensureStored(track);
           openAddToPlaylistModal(id);
         } else if (action === 'remove-from-pl') {
           const plId = actionBtn.getAttribute('data-pl');
@@ -241,6 +294,8 @@ class ViewsController {
       const row = e.target.closest('[data-track-id]');
       if (!row) return;
       const idx = Number(row.getAttribute('data-track-index'));
+      const clicked = tracks[idx];
+      if (clicked) ensureStored(clicked);
       engine.setQueueAndPlay(tracks, idx);
     });
 
@@ -251,6 +306,8 @@ class ViewsController {
       if (!row) return;
       e.preventDefault();
       const idx = Number(row.getAttribute('data-track-index'));
+      const clicked = tracks[idx];
+      if (clicked) ensureStored(clicked);
       engine.setQueueAndPlay(tracks, idx);
     });
   }
@@ -286,6 +343,8 @@ class ViewsController {
     const sourceTabs = [
       { id: 'all', label: 'Todos' },
       { id: 'studio', label: 'Estudio' },
+      { id: 'audius', label: 'Audius' },
+      { id: 'radio', label: 'Radio' },
       { id: 'local', label: 'Local' },
       { id: 'youtube', label: 'YouTube' },
       { id: 'spotify', label: 'Spotify' },
@@ -301,21 +360,22 @@ class ViewsController {
         <img class="hero-art" src="/covers/cover_amber_vinyl.png" alt="Estudio Sonora" />
         <div class="hero-content">
           <span class="hero-kicker">Reproductor Unificado · Cero Publicidad Propia</span>
-          <h2 class="hero-title">Tu música de Spotify, YouTube y archivos locales en una sola mesa de sonido</h2>
+          <h2 class="hero-title">Tu música de Audius, Radios, Spotify, YouTube y archivos locales en un solo lugar</h2>
           <p class="hero-subtitle">
-            Reproduce sesiones instrumentales integradas al instante, carga tu colección MP3/FLAC sin anuncios y conecta tus cuentas oficiales de Spotify y YouTube.
+            Escucha canciones completas gratis y sin anuncios en Estudio, Audius, Radios libres o con tus propios archivos, y conecta enlaces de YouTube y Spotify sin necesitar suscripción Premium.
           </p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary" id="btn-hero-play">${icon('play')} Reproducir Sesión</button>
+            <button type="button" class="btn" id="btn-hero-free">${icon('compass')} Explorar Música Gratis</button>
             <button type="button" class="btn" id="btn-hero-upload">${icon('upload')} Subir Música Local</button>
-            <button type="button" class="btn btn-ghost" id="btn-hero-connect">${icon('link')} Conectar Spotify / YouTube</button>
+            <button type="button" class="btn btn-ghost" id="btn-hero-connect">${icon('link')} Conectar Servicios</button>
           </div>
         </div>
       </section>
 
       <div class="notice-banner" role="note">
         <div>
-          <strong>Transparencia sin anuncios:</strong> Sonora no inserta publicidad, banners ni rastreadores. Tus archivos locales y las pistas de Estudio suenan 100% sin anuncios gratis; para streaming oficial sin pausas comerciales, Spotify requiere <strong>Spotify Premium</strong> y YouTube utiliza el reproductor oficial con <strong>YouTube Premium</strong> en tu navegador.
+          <strong>Sin Premium requerido:</strong> Estudio, archivos locales, <strong>Audius</strong> y <strong>Radios Libres</strong> suenan 100% gratis y sin anuncios. <strong>YouTube</strong> reproduce gratis (con anuncios propios de YouTube si usas cuenta gratuita) y <strong>Spotify</strong> funciona sin Premium mediante su reproductor oficial embebido (o SDK completo con Spotify Premium).
         </div>
       </div>
 
@@ -330,12 +390,15 @@ class ViewsController {
         <div class="chip-row">${sourceTabs}</div>
       </div>
       ${this._renderTrackTable(filteredTracks, {
-        emptyMessage: 'No hay pistas con este filtro. Agrega música desde Buscar o Subir Música Local.',
+        emptyMessage: 'No hay pistas con este filtro. Agrega música desde Descubrir Gratis, Buscar o Subir Música Local.',
       })}
     `;
 
     this.container.querySelector('#btn-hero-play')?.addEventListener('click', () => {
       engine.setQueueAndPlay(studioTracks, 0);
+    });
+    this.container.querySelector('#btn-hero-free')?.addEventListener('click', () => {
+      this.navigate('free');
     });
     this.container.querySelector('#btn-hero-upload')?.addEventListener('click', () => {
       this.navigate('upload');
@@ -368,12 +431,251 @@ class ViewsController {
     this._bindTrackTableEvents(filteredTracks);
   }
 
+  _renderFree() {
+    if (this.freeTab === 'audius' && !this.audiusLoaded && !this.audiusBusy) {
+      this._loadAudiusTrending();
+    }
+
+    const freeSubTabs = `
+      <div class="chip-row" style="margin-bottom:16px;">
+        <button type="button" class="chip ${this.freeTab === 'audius' ? 'is-active' : ''}" id="tab-free-audius" data-free-tab="audius">
+          Audius (Canciones · 0 Anuncios)
+        </button>
+        <button type="button" class="chip ${this.freeTab === 'radio' ? 'is-active' : ''}" id="tab-free-radio" data-free-tab="radio">
+          ${icon('radio')} Radios Sin Anuncios (En Vivo)
+        </button>
+      </div>
+    `;
+
+    if (this.freeTab === 'audius') {
+      const genresHtml = AUDIUS_GENRES.map(
+        (g) =>
+          `<button type="button" class="chip ${this.audiusGenre === g.id ? 'is-active' : ''}" data-audius-genre="${escapeHtml(g.id)}">${escapeHtml(g.label)}</button>`
+      ).join('');
+
+      const bodyHtml = this.audiusBusy
+        ? '<div class="empty-state">Cargando catálogo gratuito de Audius...</div>'
+        : this.audiusError
+        ? `<div class="notice-banner"><div>${escapeHtml(this.audiusError)}</div><button type="button" class="btn btn-sm btn-primary" id="btn-audius-retry">Reintentar</button></div>`
+        : this._renderTrackTable(this.audiusTracks, {
+            emptyMessage: 'No se encontraron pistas en Audius para esta búsqueda.',
+          });
+
+      this.container.innerHTML = `
+        ${freeSubTabs}
+        <section class="panel-box">
+          <div class="section-header" style="margin-bottom:10px;">
+            <div>
+              <h2 class="section-title">Audius — Catálogo Abierto Sin Publicidad</h2>
+              <p class="section-meta" style="margin:4px 0 0;">Canciones completas de artistas independientes, sin suscripción y sin cortes comerciales.</p>
+            </div>
+          </div>
+          <form id="audius-search-form" class="inline-form" style="margin-bottom:14px;">
+            <div class="input-wrap" style="flex:1 1 240px;">
+              <span class="input-icon">${icon('search')}</span>
+              <input id="audius-search-input" class="text-input text-input-with-icon" type="search" value="${escapeHtml(this.audiusQuery)}" placeholder="Buscar canciones o artistas en Audius..." />
+            </div>
+            <button type="submit" class="btn btn-primary" id="btn-audius-search">Buscar</button>
+          </form>
+          <div class="chip-row" style="margin-bottom:16px;">${genresHtml}</div>
+          ${bodyHtml}
+        </section>
+      `;
+
+      this.container.querySelectorAll('[data-free-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.freeTab = btn.getAttribute('data-free-tab');
+          this.render();
+        });
+      });
+
+      this.container.querySelector('#audius-search-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.audiusQuery = this.container.querySelector('#audius-search-input')?.value || '';
+        if (this.audiusQuery.trim()) {
+          this._runAudiusSearch(this.audiusQuery);
+        } else {
+          this._loadAudiusTrending();
+        }
+      });
+
+      this.container.querySelectorAll('[data-audius-genre]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.audiusGenre = btn.getAttribute('data-audius-genre');
+          this.audiusQuery = '';
+          this._loadAudiusTrending();
+        });
+      });
+
+      this.container.querySelector('#btn-audius-retry')?.addEventListener('click', () => {
+        this._loadAudiusTrending();
+      });
+
+      if (!this.audiusBusy && this.audiusTracks.length) {
+        this._bindTrackTableEvents(this.audiusTracks);
+      }
+      return;
+    }
+
+    // Radio Tab
+    const tagsHtml = RADIO_TAGS.map(
+      (t) =>
+        `<button type="button" class="chip ${this.radioTag === t.id ? 'is-active' : ''}" data-radio-tag="${escapeHtml(t.id)}">${escapeHtml(t.label)}</button>`
+    ).join('');
+
+    const radioBodyHtml = this.radioBusy
+      ? '<div class="empty-state">Buscando emisoras en Radio Browser...</div>'
+      : this.radioError
+      ? `<div class="notice-banner"><div>${escapeHtml(this.radioError)}</div><button type="button" class="btn btn-sm btn-primary" id="btn-radio-curated">Ver emisoras curadas</button></div>`
+      : this._renderTrackTable(this.radioStations, {
+          emptyMessage: 'No se encontraron emisoras HTTPS compatibles.',
+        });
+
+    this.container.innerHTML = `
+      ${freeSubTabs}
+      <section class="panel-box">
+        <div class="section-header" style="margin-bottom:10px;">
+          <div>
+            <h2 class="section-title">Radios Musicales Sin Comerciales</h2>
+            <p class="section-meta" style="margin:4px 0 0;">Emisoras sostenidas por oyentes (SomaFM, Radio Paradise) y directorio abierto de Radio Browser.</p>
+          </div>
+        </div>
+        <form id="radio-search-form" class="inline-form" style="margin-bottom:14px;">
+          <div class="input-wrap" style="flex:1 1 240px;">
+            <span class="input-icon">${icon('radio')}</span>
+            <input id="radio-search-input" class="text-input text-input-with-icon" type="search" value="${escapeHtml(this.radioQuery)}" placeholder="Buscar emisoras por nombre o estilo (ej. jazz, synthwave)..." />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-radio-search">Buscar Radio</button>
+        </form>
+        <div class="chip-row" style="margin-bottom:16px;">${tagsHtml}</div>
+        ${radioBodyHtml}
+      </section>
+    `;
+
+    this.container.querySelectorAll('[data-free-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.freeTab = btn.getAttribute('data-free-tab');
+        this.render();
+      });
+    });
+
+    this.container.querySelector('#radio-search-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.radioQuery = this.container.querySelector('#radio-search-input')?.value || '';
+      if (this.radioQuery.trim()) {
+        this._runRadioSearch(this.radioQuery);
+      } else {
+        this.radioTag = 'curated';
+        this.radioStations = [...CURATED_RADIO_STATIONS];
+        this.radioError = '';
+        this.render();
+      }
+    });
+
+    this.container.querySelectorAll('[data-radio-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tag = btn.getAttribute('data-radio-tag');
+        this.radioTag = tag;
+        this.radioQuery = '';
+        if (tag === 'curated') {
+          this.radioStations = [...CURATED_RADIO_STATIONS];
+          this.radioError = '';
+          this.radioBusy = false;
+          this.render();
+        } else {
+          this._loadRadioByTag(tag);
+        }
+      });
+    });
+
+    this.container.querySelector('#btn-radio-curated')?.addEventListener('click', () => {
+      this.radioTag = 'curated';
+      this.radioStations = [...CURATED_RADIO_STATIONS];
+      this.radioError = '';
+      this.render();
+    });
+
+    if (!this.radioBusy && this.radioStations.length) {
+      this._bindTrackTableEvents(this.radioStations);
+    }
+  }
+
+  async _loadAudiusTrending() {
+    this.audiusBusy = true;
+    this.audiusLoaded = true;
+    this.audiusError = '';
+    if (this.route.name === 'free' && this.freeTab === 'audius') this.render();
+
+    try {
+      this.audiusTracks = await getAudiusTrending(this.audiusGenre, 15);
+    } catch (err) {
+      this.audiusTracks = [];
+      this.audiusError = err.message || 'No se pudo cargar el catálogo de Audius.';
+    } finally {
+      this.audiusBusy = false;
+      if (this.route.name === 'free' && this.freeTab === 'audius') this.render();
+    }
+  }
+
+  async _runAudiusSearch(query) {
+    this.audiusBusy = true;
+    this.audiusLoaded = true;
+    this.audiusError = '';
+    this.render();
+
+    try {
+      this.audiusTracks = await searchAudiusTracks(query, 15);
+    } catch (err) {
+      this.audiusTracks = [];
+      this.audiusError = err.message || 'Error buscando en Audius.';
+    } finally {
+      this.audiusBusy = false;
+      if (this.route.name === 'free' && this.freeTab === 'audius') this.render();
+    }
+  }
+
+  async _loadRadioByTag(tag) {
+    this.radioBusy = true;
+    this.radioError = '';
+    this.render();
+
+    try {
+      const list = await getRadioStationsByTag(tag, 15);
+      this.radioStations = list.length ? list : [...CURATED_RADIO_STATIONS];
+      if (!list.length) {
+        showToast('No hubo coincidencias exactas; mostrando emisoras curadas.', 'info');
+      }
+    } catch (err) {
+      this.radioError = err.message || 'No se pudo consultar Radio Browser.';
+    } finally {
+      this.radioBusy = false;
+      if (this.route.name === 'free' && this.freeTab === 'radio') this.render();
+    }
+  }
+
+  async _runRadioSearch(query) {
+    this.radioBusy = true;
+    this.radioError = '';
+    this.render();
+
+    try {
+      this.radioStations = await searchRadioStations(query, 15);
+    } catch (err) {
+      this.radioError = err.message || 'No se pudo buscar en Radio Browser.';
+    } finally {
+      this.radioBusy = false;
+      if (this.route.name === 'free' && this.freeTab === 'radio') this.render();
+    }
+  }
+
   _renderSearch() {
     const spConnected = isSpotifyConnected();
     const hasYtKey = Boolean(store.getState().credentials.youtubeApiKey);
 
     const tabsHtml = [
       { id: 'all', label: 'Todos' },
+      { id: 'audius', label: 'Audius' },
+      { id: 'radio', label: 'Radio' },
       { id: 'youtube', label: 'YouTube' },
       { id: 'spotify', label: 'Spotify' },
       { id: 'local', label: 'Local / Estudio' },
@@ -392,13 +694,13 @@ class ViewsController {
       ? this._renderTrackTable(this.searchResults, {
           emptyMessage: 'Sin resultados.',
         })
-      : `<div class="empty-state">Escribe un artista o canción arriba, o pega cualquier enlace de YouTube / Spotify para agregarlo al instante.</div>`;
+      : `<div class="empty-state">Escribe un artista o canción arriba (Audius y Local funcionan al instante sin clave), o pega cualquier enlace de YouTube / Spotify arriba.</div>`;
 
     this.container.innerHTML = `
       <section class="panel-box" aria-labelledby="url-importer-heading">
         <h2 id="url-importer-heading" class="section-title" style="margin-bottom:6px;">Pegar enlace de YouTube, Spotify o Audio directo</h2>
         <p class="section-meta" style="margin:0 0 12px;">
-          Funciona al instante con enlaces de <code>youtube.com</code>, <code>youtu.be</code>, <code>open.spotify.com</code> o URLs <code>.mp3/.wav/.ogg</code>.
+          Funciona al instante <strong>sin Premium</strong> con enlaces de <code>youtube.com</code>, <code>youtu.be</code>, <code>open.spotify.com</code> (canción, álbum o playlist) o URLs <code>.mp3/.wav/.ogg</code>.
         </p>
         <form id="url-import-form" class="inline-form">
           <div class="input-wrap" style="flex:1 1 280px;">
@@ -417,7 +719,7 @@ class ViewsController {
         <form id="unified-search-form" class="inline-form" style="margin-bottom:14px;">
           <div class="input-wrap" style="flex:1 1 260px;">
             <span class="input-icon">${icon('search')}</span>
-            <input id="search-query-input" class="text-input text-input-with-icon" type="search" value="${escapeHtml(this.searchQuery)}" placeholder="Buscar canciones, artistas o álbumes..." />
+            <input id="search-query-input" class="text-input text-input-with-icon" type="search" value="${escapeHtml(this.searchQuery)}" placeholder="Buscar canciones, artistas, radios..." />
           </div>
           <button type="submit" class="btn btn-primary" id="btn-run-search">Buscar</button>
         </form>
@@ -426,7 +728,7 @@ class ViewsController {
           !spConnected || !hasYtKey
             ? `<div class="notice-banner" style="margin-bottom:14px;">
                 <div>
-                  Estado: ${spConnected ? 'Spotify conectado' : 'Spotify sin conectar'} · ${hasYtKey ? 'YouTube Data API activa' : 'YouTube solo por enlace directo (falta API Key para búsqueda)'}.
+                  Audius y Radios libres activos sin clave · ${spConnected ? 'Spotify conectado' : 'Spotify por enlace directo (Embed)'} · ${hasYtKey ? 'YouTube Data API activa' : 'YouTube por enlace directo'}.
                 </div>
                 <button type="button" class="btn btn-sm" id="btn-search-connect-banner">Configurar</button>
               </div>`
@@ -511,6 +813,26 @@ class ViewsController {
       collected.push(...localMatches);
     }
 
+    if (this.searchSource === 'all' || this.searchSource === 'audius') {
+      try {
+        const aud = await searchAudiusTracks(q, 10);
+        collected.push(...aud);
+      } catch (err) {
+        if (this.searchSource === 'audius') {
+          errors.push(`Audius: ${err.message}`);
+        }
+      }
+    }
+
+    if (this.searchSource === 'radio') {
+      try {
+        const rad = await searchRadioStations(q, 12);
+        collected.push(...rad);
+      } catch (err) {
+        errors.push(`Radio: ${err.message}`);
+      }
+    }
+
     if (this.searchSource === 'all' || this.searchSource === 'spotify') {
       if (isSpotifyConnected()) {
         try {
@@ -521,7 +843,7 @@ class ViewsController {
           errors.push(`Spotify: ${err.message}`);
         }
       } else if (this.searchSource === 'spotify') {
-        errors.push('Conecta tu cuenta de Spotify para buscar en el catálogo oficial.');
+        errors.push('Para buscar por texto en Spotify conecta tu cuenta, o pega arriba cualquier enlace de open.spotify.com sin cuenta.');
       }
     }
 
@@ -536,7 +858,7 @@ class ViewsController {
           errors.push(`YouTube: ${err.message}`);
         }
       } else if (this.searchSource === 'youtube') {
-        errors.push('Agrega tu YouTube Data API v3 Key para buscar por texto, o pega un enlace arriba.');
+        errors.push('Agrega tu YouTube Data API v3 Key para buscar por texto, o pega un enlace de YouTube arriba.');
       }
     }
 
@@ -570,6 +892,8 @@ class ViewsController {
     const filterButtons = [
       { id: 'all', label: 'Todos' },
       { id: 'local', label: 'Local' },
+      { id: 'audius', label: 'Audius' },
+      { id: 'radio', label: 'Radio' },
       { id: 'youtube', label: 'YouTube' },
       { id: 'spotify', label: 'Spotify' },
       { id: 'studio', label: 'Estudio' },
@@ -589,12 +913,13 @@ class ViewsController {
           </button>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <input id="library-filter-input" class="text-input" style="width:210px;" type="search" value="${escapeHtml(this.libraryQuery)}" placeholder="Filtrar biblioteca..." />
-          <select id="library-sort-select" class="select-input" style="width:155px;" aria-label="Ordenar biblioteca">
+          <input id="library-filter-input" class="text-input" style="width:200px;" type="search" value="${escapeHtml(this.libraryQuery)}" placeholder="Filtrar biblioteca..." />
+          <select id="library-sort-select" class="select-input" style="width:150px;" aria-label="Ordenar biblioteca">
             <option value="recent" ${this.librarySort === 'recent' ? 'selected' : ''}>Orden original</option>
             <option value="title" ${this.librarySort === 'title' ? 'selected' : ''}>Título A–Z</option>
             <option value="artist" ${this.librarySort === 'artist' ? 'selected' : ''}>Artista A–Z</option>
           </select>
+          <button type="button" class="btn btn-sm" id="btn-lib-go-upload">${icon('upload')} Subir Música</button>
         </div>
       </div>
       ${this._renderTrackTable(tracks, {
@@ -613,6 +938,10 @@ class ViewsController {
     this.container.querySelector('#btn-lib-fav-only')?.addEventListener('click', () => {
       this.libraryFavOnly = !this.libraryFavOnly;
       this.render();
+    });
+
+    this.container.querySelector('#btn-lib-go-upload')?.addEventListener('click', () => {
+      this.navigate('upload');
     });
 
     this.container.querySelector('#library-filter-input')?.addEventListener('input', (e) => {

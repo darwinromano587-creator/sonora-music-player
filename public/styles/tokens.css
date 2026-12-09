@@ -43,6 +43,10 @@
   --src-local-soft: hsla(33, 88%, 55%, 0.15);
   --src-studio: hsl(174, 58%, 44%);
   --src-studio-soft: hsla(174, 58%, 44%, 0.15);
+  --src-audius: hsl(12, 78%, 58%);
+  --src-audius-soft: hsla(12, 78%, 58%, 0.15);
+  --src-radio: hsl(198, 72%, 52%);
+  --src-radio-soft: hsla(198, 72%, 52%, 0.15);
 
   --danger: hsl(4, 72%, 56%);
   --danger-soft: hsla(4, 72%, 56%, 0.14);
@@ -93,6 +97,8 @@
   --src-youtube: hsl(2, 74%, 46%);
   --src-local: hsl(28, 86%, 44%);
   --src-studio: hsl(174, 60%, 34%);
+  --src-audius: hsl(12, 72%, 44%);
+  --src-radio: hsl(198, 70%, 38%);
 
   --grain-opacity: 0.022;
 }

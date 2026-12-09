@@ -2,10 +2,12 @@
 
 **Sonora** es una aplicación web de música en español diseñada sin anuncios propios, sin rastreadores y sin distracciones. Permite escuchar en una sola mesa de sonido:
 
-1. **Sesiones de Estudio integradas** (6 pistas instrumentales sintetizadas en tiempo real con Web Audio API, listas para escuchar desde el primer segundo).
-2. **Tu Biblioteca Local** (`MP3`, `FLAC`, `WAV`, `OGG`, `M4A`, `AAC`) almacenada de forma privada en tu navegador con IndexedDB.
-3. **YouTube** mediante la **API oficial YouTube IFrame Player** y búsqueda opcional con **YouTube Data API v3**.
-4. **Spotify** mediante autenticación oficial **OAuth 2.0 PKCE**, **Spotify Web API** y **Spotify Web Playback SDK**.
+1. **Audius (Catálogo abierto gratis · 0 anuncios):** canciones completas y tendencias de artistas independientes usando la API pública oficial de Audius, sin crear cuenta ni suscripción.
+2. **Radios Libres Sin Comerciales:** 8 emisoras curadas sostenidas por oyentes (SomaFM y Radio Paradise) y buscador en vivo con miles de estaciones mediante la API abierta **Radio Browser**.
+3. **Sesiones de Estudio integradas:** 6 pistas instrumentales sintetizadas en tiempo real con Web Audio API, listas para escuchar desde el primer segundo.
+4. **Tu Biblioteca Local:** archivos `MP3`, `FLAC`, `WAV`, `OGG`, `M4A`, `AAC` guardados de forma privada en tu navegador (IndexedDB), 100% libres de anuncios y sin conexión.
+5. **YouTube (sin necesidad de Premium):** reproduce videos y canciones completas mediante la API oficial **YouTube IFrame Player** pegando enlaces o buscando con YouTube Data API v3.
+6. **Spotify (Modo Free oficial + Modo Premium SDK):** pega cualquier enlace de canción, álbum o playlist de Spotify y reprodúcelo gratis mediante el **reproductor oficial embebido de Spotify** sin necesidad de Premium ni Client ID. Si conectas una cuenta **Spotify Premium** (OAuth 2.0 PKCE), también puedes buscar en el catálogo, importar playlists y reproducir pistas completas con el **Web Playback SDK**.
 
 ---
 
@@ -14,7 +16,7 @@
 - **Cero publicidad propia:** La interfaz de Sonora no contiene banners, popups comerciales ni telemetría.
 - **Instalable como aplicación (PWA):** Incluye manifiesto, Service Worker y botón **Instalar en tu PC** para abrirla en ventana independiente en Windows, macOS, Linux o móvil.
 - **Ecualizador de 5 bandas y Visualizador en vivo:** Procesamiento real mediante Web Audio API (`60Hz`, `230Hz`, `910Hz`, `3.6kHz`, `14kHz`) con 6 presets (`Plano`, `Graves`, `Vocal`, `Acústico`, `Electrónica`, `Nocturno`) y analizador de espectro en `<canvas>`.
-- **Playlists unificadas:** Crea listas que mezclan canciones de Spotify, videos musicales de YouTube y archivos locales en la misma cola de reproducción.
+- **Playlists unificadas:** Crea listas que mezclan canciones de Audius, radios, YouTube, Spotify y archivos locales en la misma cola de reproducción.
 - **Temporizador de apagado (Sleep Timer):** Pausa automática tras 15, 30, 45 o 60 minutos.
 - **Atajos de teclado:** `Espacio` (reproducir/pausar), `←`/`→` (retroceder/avanzar 5s), `Shift+N`/`Shift+P` (siguiente/anterior), `M` (silenciar), `Q` (abrir/cerrar panel lateral).
 - **Tema Oscuro (Studio Obsidian) y Tema Claro (Daylight Alabaster).**
@@ -45,9 +47,11 @@ Con Sonora abierta en Chrome o Edge:
 
 ---
 
-## Conectar tus Cuentas Oficiales
+## Conectar tus Cuentas Oficiales (Opcional)
 
-### 1. Spotify (OAuth 2.0 PKCE + Web Playback SDK)
+- **Audius, Radios Libres, Archivos Locales, enlaces de Spotify (Embed oficial) y enlaces de YouTube:** funcionan desde el primer segundo sin configurar claves.
+
+### 1. Spotify (OAuth 2.0 PKCE + Web Playback SDK — Opcional)
 1. Ingresa al [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) y crea una aplicación.
 2. En **Redirect URIs**, añade exactamente:
    ```
@@ -57,19 +61,17 @@ Con Sonora abierta en Chrome o Edge:
 3. Activa la casilla **Web Playback SDK** en los permisos de la app.
 4. Copia tu **Client ID**, abre **Conectar** dentro de Sonora, pégalo y pulsa **Conectar con Spotify**.
 
-### 2. YouTube (Enlaces Directos y Data API v3)
-- **Enlaces directos:** No necesitas clave. Pega cualquier enlace de `youtube.com/watch?v=...` o `youtu.be/...` en **Buscar y Agregar**.
-- **Búsqueda por texto e importación de playlists:**
-  1. Crea un proyecto en [Google Cloud Console](https://console.cloud.google.com/).
-  2. Habilita **YouTube Data API v3**.
-  3. Genera una **API Key** y guárdala en **Conectar** dentro de Sonora.
+### 2. YouTube Data API v3 (Opcional para buscar por texto)
+1. Crea un proyecto en [Google Cloud Console](https://console.cloud.google.com/).
+2. Habilita **YouTube Data API v3**.
+3. Genera una **API Key** y guárdala en **Conectar** dentro de Sonora.
 
 ---
 
-## Aviso sobre Reproducción Sin Anuncios en Plataformas Oficiales
+## Transparencia sobre Fuentes Oficiales y Suscripciones
 
-Sonora respeta íntegramente los términos de servicio de Spotify y YouTube y no utiliza bloqueadores, proxies ni extractores no oficiales:
+Sonora respeta íntegramente los términos de servicio de todas las plataformas y no utiliza bloqueadores, proxies ni extractores no oficiales:
 
-- **Archivos locales y Sesiones de Estudio:** Reproducción **100% libre de anuncios** sin suscripción.
-- **Spotify:** La reproducción completa de pistas desde el navegador mediante el SDK oficial requiere una cuenta **Spotify Premium**.
-- **YouTube:** Sonora reproduce mediante el reproductor oficial embebido de YouTube; para evitar anuncios de la plataforma de YouTube, es necesario tener sesión iniciada con **YouTube Premium** en el navegador.
+- **Audius, Radios Libres, Archivos Locales y Sesiones de Estudio:** reproducción completa **100% gratis y sin anuncios**.
+- **YouTube:** reproducción gratuita de canciones y videos completos sin necesidad de Premium (en cuentas gratuitas YouTube puede mostrar sus propios anuncios; con **YouTube Premium** en el navegador desaparecen).
+- **Spotify:** sin cuenta o con **Spotify Free** reproduce mediante el **reproductor oficial embebido de Spotify**; con **Spotify Premium** desbloquea la reproducción completa integrada por el **Web Playback SDK**.

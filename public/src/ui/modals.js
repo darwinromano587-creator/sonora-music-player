@@ -99,7 +99,7 @@ export function openConnectServicesModal() {
       </ol>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <span class="section-meta">Aviso: el SDK oficial de Spotify requiere cuenta <strong>Spotify Premium</strong> para reproducir pistas completas sin anuncios.</span>
+        <span class="section-meta"><strong>Sin Premium:</strong> puedes pegar enlaces de Spotify y escucharlos gratis en el reproductor oficial embebido. Conectar tu cuenta (PKCE) permite importar tus playlists y activar reproducción SDK completa con <strong>Spotify Premium</strong>.</span>
         <button type="button" class="btn btn-primary" id="btn-sp-connect">${connected ? 'Reconectar Spotify' : 'Conectar con Spotify'}</button>
       </div>
     </section>
@@ -111,7 +111,7 @@ export function openConnectServicesModal() {
           ${renderSourceBadge('youtube')}
           <h3 id="modal-youtube-title" style="margin:0;font-size:15px;">YouTube (IFrame Player API + Data API v3)</h3>
         </div>
-        <span class="section-meta">Enlaces directos activos</span>
+        <span class="section-meta">Funciona gratis sin Premium</span>
       </div>
 
       <div class="field-group">
@@ -124,13 +124,28 @@ export function openConnectServicesModal() {
       </div>
 
       <ol class="steps-list">
-        <li>Puedes pegar enlaces de <code>youtube.com</code> o <code>youtu.be</code> inmediatamente sin API Key.</li>
+        <li>Puedes pegar enlaces de <code>youtube.com</code> o <code>youtu.be</code> inmediatamente sin API Key ni Premium.</li>
         <li>Para buscar canciones por texto dentro de Sonora, crea un proyecto en <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>.</li>
         <li>Habilita <strong>YouTube Data API v3</strong> y pega aquí tu API Key.</li>
       </ol>
 
       <p class="section-meta" style="margin:0;">
-        Aviso: Sonora usa el reproductor oficial de YouTube sin añadir publicidad. Para reproducir videos sin comerciales de YouTube, inicia sesión con <strong>YouTube Premium</strong> en este navegador.
+        Aviso: YouTube reproduce canciones y videos completos sin cuenta de pago (en cuentas gratuitas YouTube puede mostrar sus propios anuncios; con <strong>YouTube Premium</strong> en tu navegador desaparecen).
+      </p>
+    </section>
+
+    <!-- Free No-Ads Sources Card -->
+    <section class="service-card" aria-labelledby="modal-free-title">
+      <div class="service-card-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${renderSourceBadge('audius')}
+          ${renderSourceBadge('radio')}
+          <h3 id="modal-free-title" style="margin:0;font-size:15px;">Audius y Radios Libres</h3>
+        </div>
+        <span class="section-meta">Activos por defecto · 0 anuncios</span>
+      </div>
+      <p class="section-meta" style="margin:0;">
+        Disponibles en <strong>Descubrir Gratis</strong> sin crear cuenta ni pagar suscripciones: canciones completas en Audius y emisoras independientes sin cortes comerciales en Radio Browser / SomaFM / Radio Paradise.
       </p>
     </section>
   `;

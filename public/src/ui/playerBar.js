@@ -1,7 +1,7 @@
 import { store } from '../storage/stateStore.js';
 import { engine } from '../player/engine.js';
 import { formatTime, icon, renderSourceBadge } from './icons.js';
-import { rightPanel } from './rightPanel.js?v=2';
+import { rightPanel } from './rightPanel.js';
 
 export function initPlayerBar() {
   const coverEl = document.getElementById('player-cover');
@@ -67,10 +67,27 @@ export function initPlayerBar() {
   }
 
   function renderProgress() {
+    const isLive = Boolean(engine.currentTrack?.isLive);
+    const isEmbed = engine.activeSource === 'spotify' && engine.spotifyEmbedActive;
     const cur = engine.currentTime || 0;
     const dur = engine.duration || engine.currentTrack?.duration || 0;
+
+    if (isLive) {
+      if (timeCurrent) timeCurrent.textContent = formatTime(cur);
+      if (timeTotal) timeTotal.textContent = 'EN VIVO';
+      if (seekBar) {
+        seekBar.disabled = true;
+        seekBar.max = '100';
+        seekBar.value = '100';
+      }
+      return;
+    }
+
+    if (seekBar) {
+      seekBar.disabled = isEmbed;
+    }
     if (timeCurrent) timeCurrent.textContent = formatTime(cur);
-    if (timeTotal) timeTotal.textContent = formatTime(dur);
+    if (timeTotal) timeTotal.textContent = isEmbed ? 'EMBED' : formatTime(dur);
     if (seekBar && !isScrubbing) {
       seekBar.max = String(Math.max(1, Math.round(dur)));
       seekBar.value = String(Math.min(Math.round(dur), Math.round(cur)));
