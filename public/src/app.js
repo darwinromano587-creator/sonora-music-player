@@ -8,6 +8,13 @@ import {
   getPlaylistTracks,
   getUserPlaylists,
 } from './services/spotifyApi.js';
+import { handleYouTubeCallback, isYouTubeConnected, startYouTubeLogin } from './services/youtubeAuth.js';
+import {
+  getYouTubeChannelProfile,
+  getYouTubeLikedVideos,
+  getYouTubeUserPlaylists,
+  importYouTubePlaylist,
+} from './services/youtubeApi.js';
 import { escapeHtml, icon } from './ui/icons.js';
 import { showToast } from './ui/toast.js';
 import { closeModal, openConnectServicesModal, openPlaylistModal } from './ui/modals.js';
@@ -56,15 +63,15 @@ function renderServiceDots() {
   const spDot = document.getElementById('dot-spotify-status');
   const ytDot = document.getElementById('dot-youtube-status');
   const spConnected = isSpotifyConnected();
-  const ytKeySet = Boolean(store.getState().credentials.youtubeApiKey);
+  const ytConnected = isYouTubeConnected();
 
   if (spDot) {
     spDot.classList.toggle('is-spotify-on', spConnected);
-    spDot.title = spConnected ? 'Spotify conectado' : 'Clic para conectar Spotify';
+    spDot.title = spConnected ? 'Spotify conectado' : 'Spotify sin conectar';
   }
   if (ytDot) {
-    ytDot.classList.toggle('is-youtube-on', true);
-    ytDot.title = ytKeySet ? 'YouTube conectado (API + Enlaces)' : 'Clic para iniciar sesión en YouTube';
+    ytDot.classList.toggle('is-youtube-on', ytConnected);
+    ytDot.title = ytConnected ? 'YouTube conectado' : 'YouTube sin conectar';
   }
 }
 
@@ -81,6 +88,19 @@ export async function connectSpotifySmart() {
   openConnectServicesModal('spotify');
 }
 
+export function connectYouTubeSmart() {
+  const { youtubeClientId } = store.getState().credentials;
+  if (!isYouTubeConnected() && (youtubeClientId || '').trim()) {
+    try {
+      startYouTubeLogin(youtubeClientId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+  openConnectServicesModal('youtube');
+}
+
 async function loadRuntimeConfig() {
   try {
     const resp = await fetch('/api/config', { cache: 'no-store' });
@@ -90,6 +110,9 @@ async function loadRuntimeConfig() {
     const patch = {};
     if (cfg.spotifyClientId && !cur.spotifyClientId) {
       patch.spotifyClientId = cfg.spotifyClientId;
+    }
+    if (cfg.youtubeClientId && !cur.youtubeClientId) {
+      patch.youtubeClientId = cfg.youtubeClientId;
     }
     if (cfg.youtubeApiKey && !cur.youtubeApiKey) {
       patch.youtubeApiKey = cfg.youtubeApiKey;
@@ -137,6 +160,44 @@ async function autoSyncSpotifyLibrary() {
     );
   } catch {
     showToast('Spotify conectado correctamente.', 'success');
+  }
+}
+
+async function autoSyncYouTubeLibrary() {
+  try {
+    await getYouTubeChannelProfile().catch(() => null);
+    showToast('YouTube conectado. Importando tus playlists y videos marcados con Me gusta...', 'info');
+    let importedCount = 0;
+
+    const liked = await getYouTubeLikedVideos(25).catch(() => []);
+    if (liked.length) {
+      store.addTracks(liked);
+      importedCount += liked.length;
+    }
+
+    const pls = await getYouTubeUserPlaylists(5).catch(() => []);
+    const existingNames = new Set(store.getState().playlists.map((p) => p.name));
+    for (const pl of pls.slice(0, 3)) {
+      const tracks = await importYouTubePlaylist(pl.id, '', 25).catch(() => []);
+      if (tracks.length) {
+        store.addTracks(tracks);
+        const plName = `YouTube: ${pl.name}`;
+        if (!existingNames.has(plName)) {
+          store.createPlaylist(plName, pl.description, tracks.map((t) => t.id));
+          existingNames.add(plName);
+        }
+        importedCount += tracks.length;
+      }
+    }
+
+    showToast(
+      importedCount > 0
+        ? `YouTube sincronizado: ${importedCount} pistas agregadas a tu biblioteca.`
+        : 'YouTube conectado correctamente.',
+      'success'
+    );
+  } catch {
+    showToast('YouTube conectado correctamente.', 'success');
   }
 }
 
@@ -238,14 +299,24 @@ async function bootstrap() {
 
   await loadRuntimeConfig();
 
-  // Handle Spotify OAuth 2.0 PKCE Callback if returning from accounts.spotify.com
+  // Handle Spotify OAuth 2.0 PKCE Callback
   try {
-    const token = await handleSpotifyCallback();
-    if (token) {
+    const spToken = await handleSpotifyCallback();
+    if (spToken) {
       autoSyncSpotifyLibrary();
     }
   } catch (err) {
     showToast(err.message || 'Error completando acceso a Spotify.', 'error');
+  }
+
+  // Handle Google/YouTube OAuth 2.0 Callback
+  try {
+    const ytToken = handleYouTubeCallback();
+    if (ytToken) {
+      autoSyncYouTubeLibrary();
+    }
+  } catch (err) {
+    showToast(err.message || 'Error completando acceso a YouTube.', 'error');
   }
 
   rightPanel.init();
@@ -277,7 +348,7 @@ async function bootstrap() {
   document.getElementById('btn-connect-services')?.addEventListener('click', () => openConnectServicesModal());
   document.getElementById('btn-topbar-connect')?.addEventListener('click', () => openConnectServicesModal());
   document.getElementById('btn-quick-spotify')?.addEventListener('click', connectSpotifySmart);
-  document.getElementById('btn-quick-youtube')?.addEventListener('click', () => openConnectServicesModal('youtube'));
+  document.getElementById('btn-quick-youtube')?.addEventListener('click', connectYouTubeSmart);
 
   document.getElementById('btn-mobile-panel-shortcut')?.addEventListener('click', () => {
     rightPanel.toggleOpen();

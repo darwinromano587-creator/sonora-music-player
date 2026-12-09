@@ -11,6 +11,18 @@ import {
   getPlaylistTracks,
   getLikedTracks,
 } from '../services/spotifyApi.js';
+import {
+  getYouTubeRedirectUri,
+  startYouTubeLogin,
+  logoutYouTube,
+  isYouTubeConnected,
+} from '../services/youtubeAuth.js';
+import {
+  getYouTubeChannelProfile,
+  getYouTubeLikedVideos,
+  getYouTubeUserPlaylists,
+  importYouTubePlaylist,
+} from '../services/youtubeApi.js';
 import { escapeHtml, icon, renderSourceBadge } from './icons.js';
 import { showToast } from './toast.js';
 
@@ -39,32 +51,57 @@ function openModalHtml(html, onBind) {
 
 export function openConnectServicesModal(focusService = null) {
   const state = store.getState();
-  const { spotifyClientId, spotifyProfile, youtubeApiKey } = state.credentials;
-  const connected = isSpotifyConnected();
-  const redirectUri = getRedirectUri();
-  const hasClientId = Boolean((spotifyClientId || '').trim());
+  const {
+    spotifyClientId,
+    spotifyProfile,
+    youtubeClientId,
+    youtubeProfile,
+    youtubeApiKey,
+  } = state.credentials;
+  const spConnected = isSpotifyConnected();
+  const ytConnected = isYouTubeConnected();
+  const spRedirectUri = getRedirectUri();
+  const ytRedirectUri = getYouTubeRedirectUri();
+  const isLocalhost = window.location.hostname === 'localhost';
+  const hasSpClientId = Boolean((spotifyClientId || '').trim());
+  const hasYtClientId = Boolean((youtubeClientId || '').trim());
 
   const html = `
     <div class="modal-header">
       <div>
         <h2 class="modal-title">Conectar Spotify y YouTube</h2>
-        <p class="section-meta" style="margin:4px 0 0;">Inicia sesión directamente para sincronizar tus cuentas sin anuncios propios</p>
+        <p class="section-meta" style="margin:4px 0 0;">Autorización OAuth 2.0 oficial dentro de Sonora</p>
       </div>
       <button type="button" class="icon-btn" data-close-modal aria-label="Cerrar">${icon('x')}</button>
     </div>
 
-    <!-- Spotify Direct + PKCE Card -->
+    <div class="notice-banner" style="margin-bottom:0;">
+      <div>
+        <strong>Por qué se pide un Client ID una sola vez:</strong> Por seguridad de Google y Spotify, una app que corre en tu propia PC necesita un <code>Client ID</code> registrado para poder enviarte al login oficial y traer de vuelta tus playlists y favoritos automáticamente. Una vez guardado, conectar será automático en 1 clic.
+      </div>
+    </div>
+
+    <!-- Spotify OAuth 2.0 PKCE Card -->
     <section class="service-card" id="modal-spotify-card" aria-labelledby="modal-spotify-title">
       <div class="service-card-head">
         <div style="display:flex;align-items:center;gap:8px;">
           ${renderSourceBadge('spotify')}
-          <h3 id="modal-spotify-title" style="margin:0;font-size:15px;">Spotify</h3>
+          <h3 id="modal-spotify-title" style="margin:0;font-size:15px;">Spotify (OAuth 2.0 PKCE)</h3>
         </div>
-        <span class="section-meta">${connected ? 'Sincronizado' : hasClientId ? 'Listo para iniciar sesión' : 'Inicio web directo disponible'}</span>
+        <span class="section-meta">${spConnected ? 'Conectado' : hasSpClientId ? 'Listo para conectar' : 'Requiere Client ID (1 vez)'}</span>
       </div>
 
       ${
-        connected && spotifyProfile
+        isLocalhost
+          ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent);">
+              <span style="font-size:12.5px;">Spotify no acepta <code>localhost</code> como Redirect URI. Cambia a <code>127.0.0.1</code> para conectar.</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-switch-127">Cambiar a 127.0.0.1</button>
+            </div>`
+          : ''
+      }
+
+      ${
+        spConnected && spotifyProfile
           ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
               <div>
                 <div style="font-weight:600;">${escapeHtml(spotifyProfile.displayName)}</div>
@@ -79,58 +116,84 @@ export function openConnectServicesModal(focusService = null) {
           : ''
       }
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
-        <div style="flex:1 1 220px;">
-          <div style="font-weight:600;font-size:13px;">1. Inicio rápido en Spotify Web (sin configurar nada)</div>
-          <div class="section-meta">Inicia sesión en Spotify una vez en tu navegador para que los enlaces funcionen en modo oficial sin Premium.</div>
+      <div class="field-group">
+        <label class="field-label" for="input-spotify-client-id">Spotify Client ID</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="input-spotify-client-id" class="text-input" style="flex:1 1 200px;" type="text" placeholder="Ej. 4a9e8c..." value="${escapeHtml(spotifyClientId)}" autocomplete="off" />
+          <button type="button" class="btn btn-primary" id="btn-sp-connect">${spConnected ? 'Reconectar con Spotify →' : 'Conectar con Spotify →'}</button>
         </div>
-        <a class="btn btn-sm btn-primary" id="btn-sp-web-login" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Iniciar sesión en Spotify Web →</a>
       </div>
 
-      <div class="field-group" style="padding-top:4px;border-top:1px solid var(--border-subtle);">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <label class="field-label" for="input-spotify-client-id">2. Sincronización automática de playlists y SDK (Client ID de 1 sola vez)</label>
-          <a class="section-meta" href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noopener noreferrer">Crear Client ID en Spotify →</a>
+      <div class="field-group">
+        <span class="field-label">Redirect URI para tu app en Spotify</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <code class="code-pill" style="flex:1;" id="sp-redirect-uri">${escapeHtml(spRedirectUri)}</code>
+          <button type="button" class="btn btn-sm" id="btn-copy-sp-redirect">Copiar</button>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input id="input-spotify-client-id" class="text-input" style="flex:1 1 200px;" type="text" placeholder="Pega tu Spotify Client ID (ej. 4a9e8c...)" value="${escapeHtml(spotifyClientId)}" autocomplete="off" />
-          <button type="button" class="btn btn-primary" id="btn-sp-connect">${connected ? 'Reconectar en Spotify →' : hasClientId ? 'Ir a iniciar sesión en Spotify →' : 'Guardar e ir a Spotify →'}</button>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:4px;">
-          <span class="section-meta" style="white-space:nowrap;">Redirect URI:</span>
-          <code class="code-pill" style="flex:1;" id="sp-redirect-uri">${escapeHtml(redirectUri)}</code>
-          <button type="button" class="btn btn-sm" id="btn-copy-redirect">Copiar</button>
-        </div>
-        <span class="section-meta">Por política OAuth de Spotify, en apps locales se requiere registrar tu Client ID una vez (en local usa <code>http://127.0.0.1:5173/callback</code>). Al volver, Sonora importa tus playlists y favoritos automáticamente.</span>
       </div>
+
+      <ol class="steps-list">
+        <li>Abre <a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noopener noreferrer">Spotify Developer Dashboard</a> y crea una app (marca <strong>Web Playback SDK</strong>).</li>
+        <li>Pega en <strong>Redirect URIs</strong>: <code>http://127.0.0.1:5173/callback</code>.</li>
+        <li>Copia tu <strong>Client ID</strong> arriba y pulsa <strong>Conectar con Spotify →</strong>.</li>
+      </ol>
     </section>
 
-    <!-- YouTube Direct + Optional API Card -->
+    <!-- YouTube / Google OAuth 2.0 Card -->
     <section class="service-card" id="modal-youtube-card" aria-labelledby="modal-youtube-title">
       <div class="service-card-head">
         <div style="display:flex;align-items:center;gap:8px;">
           ${renderSourceBadge('youtube')}
-          <h3 id="modal-youtube-title" style="margin:0;font-size:15px;">YouTube</h3>
+          <h3 id="modal-youtube-title" style="margin:0;font-size:15px;">YouTube (Google OAuth 2.0)</h3>
         </div>
-        <span class="section-meta">Funciona gratis sin Premium</span>
+        <span class="section-meta">${ytConnected ? 'Conectado' : hasYtClientId ? 'Listo para conectar' : 'Requiere Client ID (1 vez)'}</span>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
-        <div style="flex:1 1 220px;">
-          <div style="font-weight:600;font-size:13px;">Inicio de sesión directo en YouTube</div>
-          <div class="section-meta">Inicia sesión con tu cuenta de Google/YouTube y el reproductor de Sonora la reconocerá automáticamente.</div>
+      ${
+        ytConnected
+          ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
+              <div>
+                <div style="font-weight:600;">${escapeHtml(youtubeProfile?.title || 'Cuenta de YouTube conectada')}</div>
+                <div class="section-meta">Sesión de YouTube Data API activa</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" id="btn-yt-import-all">Sincronizar Playlists y Me gusta</button>
+                <button type="button" class="btn btn-sm btn-danger" id="btn-yt-logout">Desconectar</button>
+              </div>
+            </div>`
+          : ''
+      }
+
+      <div class="field-group">
+        <label class="field-label" for="input-youtube-client-id">Google OAuth Client ID (Tipo: Aplicación web)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="input-youtube-client-id" class="text-input" style="flex:1 1 200px;" type="text" placeholder="Ej. 123456-abc....apps.googleusercontent.com" value="${escapeHtml(youtubeClientId)}" autocomplete="off" />
+          <button type="button" class="btn btn-primary" id="btn-yt-connect">${ytConnected ? 'Reconectar con YouTube →' : 'Conectar con YouTube (Google) →'}</button>
         </div>
-        <a class="btn btn-sm btn-primary" id="btn-yt-web-login" href="https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F" target="_blank" rel="noopener noreferrer">Iniciar sesión en YouTube →</a>
       </div>
 
       <div class="field-group">
-        <label class="field-label" for="input-youtube-api-key">YouTube Data API v3 Key (opcional para buscar por texto dentro de Sonora)</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input id="input-youtube-api-key" class="text-input" style="flex:1 1 220px;" type="password" placeholder="AIzaSy..." value="${escapeHtml(youtubeApiKey)}" autocomplete="off" />
-          <button type="button" class="btn btn-primary" id="btn-yt-save-key">Guardar Key</button>
-          ${youtubeApiKey ? '<button type="button" class="btn btn-ghost" id="btn-yt-clear-key">Borrar</button>' : ''}
+        <span class="field-label">Redirect URI autorizado en Google Cloud</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <code class="code-pill" style="flex:1;" id="yt-redirect-uri">${escapeHtml(ytRedirectUri)}</code>
+          <button type="button" class="btn btn-sm" id="btn-copy-yt-redirect">Copiar</button>
         </div>
       </div>
+
+      <ol class="steps-list">
+        <li>Abre <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Credentials</a>, habilita <strong>YouTube Data API v3</strong> y crea un <strong>ID de cliente de OAuth</strong> (Aplicación web).</li>
+        <li>En <strong>URI de redireccionamiento autorizados</strong> agrega el URI de arriba (<code>${escapeHtml(ytRedirectUri)}</code>).</li>
+        <li>Copia tu <strong>Client ID</strong> arriba y pulsa <strong>Conectar con YouTube (Google) →</strong>.</li>
+      </ol>
+
+      <details style="margin-top:4px;">
+        <summary class="field-label" style="cursor:pointer;">Opcional: usar solo API Key para buscar en YouTube sin iniciar sesión</summary>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          <input id="input-youtube-api-key" class="text-input" style="flex:1 1 220px;" type="password" placeholder="AIzaSy..." value="${escapeHtml(youtubeApiKey)}" autocomplete="off" />
+          <button type="button" class="btn btn-sm btn-primary" id="btn-yt-save-key">Guardar Key</button>
+          ${youtubeApiKey ? '<button type="button" class="btn btn-sm btn-ghost" id="btn-yt-clear-key">Borrar</button>' : ''}
+        </div>
+      </details>
     </section>
 
     <!-- Free No-Ads Sources Card -->
@@ -144,7 +207,7 @@ export function openConnectServicesModal(focusService = null) {
         <span class="section-meta">Activos por defecto · 0 anuncios</span>
       </div>
       <p class="section-meta" style="margin:0;">
-        Ya cargados automáticamente en <strong>Inicio</strong> y <strong>Descubrir Gratis</strong> sin iniciar sesión ni pagar suscripciones.
+        Ya cargados automáticamente en <strong>Inicio</strong> y <strong>Descubrir Gratis</strong> sin iniciar sesión ni configurar claves.
       </p>
     </section>
   `;
@@ -156,17 +219,38 @@ export function openConnectServicesModal(focusService = null) {
       setTimeout(() => root.querySelector('#modal-spotify-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 30);
     }
 
-    root.querySelector('#btn-copy-redirect')?.addEventListener('click', async () => {
+    root.querySelector('#btn-switch-127')?.addEventListener('click', () => {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.hostname = '127.0.0.1';
+      window.location.assign(nextUrl.toString());
+    });
+
+    root.querySelector('#btn-copy-sp-redirect')?.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(redirectUri);
-        showToast('Redirect URI copiado al portapapeles.', 'success');
+        await navigator.clipboard.writeText(spRedirectUri);
+        showToast('Redirect URI de Spotify copiado.', 'success');
+      } catch {
+        showToast('Copia manualmente el Redirect URI mostrado.', 'info');
+      }
+    });
+
+    root.querySelector('#btn-copy-yt-redirect')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(ytRedirectUri);
+        showToast('Redirect URI de YouTube copiado.', 'success');
       } catch {
         showToast('Copia manualmente el Redirect URI mostrado.', 'info');
       }
     });
 
     root.querySelector('#btn-sp-connect')?.addEventListener('click', async () => {
-      const clientId = root.querySelector('#input-spotify-client-id')?.value || '';
+      const input = root.querySelector('#input-spotify-client-id');
+      const clientId = (input?.value || '').trim();
+      if (!clientId) {
+        input?.focus();
+        showToast('Pega tu Spotify Client ID una sola vez para redirigirte a iniciar sesión.', 'error');
+        return;
+      }
       try {
         await startSpotifyLogin(clientId);
       } catch (err) {
@@ -215,6 +299,57 @@ export function openConnectServicesModal(focusService = null) {
       }
     });
 
+    root.querySelector('#btn-yt-connect')?.addEventListener('click', () => {
+      const input = root.querySelector('#input-youtube-client-id');
+      const clientId = (input?.value || '').trim();
+      if (!clientId) {
+        input?.focus();
+        showToast('Pega tu Google OAuth Client ID una sola vez para conectar tu cuenta de YouTube.', 'error');
+        return;
+      }
+      try {
+        startYouTubeLogin(clientId);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    root.querySelector('#btn-yt-logout')?.addEventListener('click', () => {
+      logoutYouTube();
+      showToast('Cuenta de YouTube desconectada.', 'info');
+      openConnectServicesModal('youtube');
+    });
+
+    root.querySelector('#btn-yt-import-all')?.addEventListener('click', async () => {
+      try {
+        await getYouTubeChannelProfile().catch(() => null);
+        let total = 0;
+        const liked = await getYouTubeLikedVideos(25).catch(() => []);
+        if (liked.length) {
+          store.addTracks(liked);
+          total += liked.length;
+        }
+        const pls = await getYouTubeUserPlaylists(5).catch(() => []);
+        const existingNames = new Set(store.getState().playlists.map((p) => p.name));
+        for (const pl of pls.slice(0, 3)) {
+          const tracks = await importYouTubePlaylist(pl.id, '', 25).catch(() => []);
+          if (tracks.length) {
+            store.addTracks(tracks);
+            const targetName = `YouTube: ${pl.name}`;
+            if (!existingNames.has(targetName)) {
+              store.createPlaylist(targetName, pl.description, tracks.map((t) => t.id));
+              existingNames.add(targetName);
+            }
+            total += tracks.length;
+          }
+        }
+        showToast(`Sincronizadas ${total} pistas desde tu cuenta de YouTube.`, 'success');
+        closeModal();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
     root.querySelector('#btn-yt-save-key')?.addEventListener('click', () => {
       const key = (root.querySelector('#input-youtube-api-key')?.value || '').trim();
       store.updateCredentials({ youtubeApiKey: key });
@@ -257,7 +392,6 @@ export function openPlaylistModal(playlistId = null, onCreated = null) {
   `;
 
   openModalHtml(html, (root) => {
-    root.querySelector('[data-close-modal]:nth-of-type(1)')?.addEventListener('click', closeModal);
     root.querySelectorAll('[data-close-modal]').forEach((btn) =>
       btn.addEventListener('click', closeModal)
     );

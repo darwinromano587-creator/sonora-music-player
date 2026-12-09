@@ -5,6 +5,7 @@ import { engine } from '../player/engine.js';
 import { importFromUrl, importLocalFiles } from '../services/mediaImport.js';
 import { isSpotifyConnected, startSpotifyLogin } from '../services/spotifyAuth.js';
 import { searchSpotifyTracks } from '../services/spotifyApi.js';
+import { isYouTubeConnected, startYouTubeLogin } from '../services/youtubeAuth.js';
 import { searchYouTube } from '../services/youtubeApi.js';
 import { getAudiusTrending, searchAudiusTracks } from '../services/audiusApi.js';
 import { getRadioStationsByTag, searchRadioStations } from '../services/radioApi.js';
@@ -580,6 +581,15 @@ class ViewsController {
       openConnectServicesModal('spotify');
     });
     this.container.querySelector('#btn-hero-youtube')?.addEventListener('click', () => {
+      const { youtubeClientId } = store.getState().credentials;
+      if (!isYouTubeConnected() && (youtubeClientId || '').trim()) {
+        try {
+          startYouTubeLogin(youtubeClientId);
+          return;
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
       openConnectServicesModal('youtube');
     });
     this.container.querySelector('#btn-hero-upload')?.addEventListener('click', () => {
@@ -859,7 +869,7 @@ class ViewsController {
 
   _renderSearch() {
     const spConnected = isSpotifyConnected();
-    const hasYtKey = Boolean(store.getState().credentials.youtubeApiKey);
+    const ytReady = isYouTubeConnected() || Boolean(store.getState().credentials.youtubeApiKey);
 
     const tabsHtml = [
       { id: 'all', label: 'Todos' },
@@ -915,10 +925,10 @@ class ViewsController {
         </form>
 
         ${
-          !spConnected || !hasYtKey
+          !spConnected || !ytReady
             ? `<div class="notice-banner" style="margin-bottom:14px;">
                 <div>
-                  Audius y Radios libres activos sin clave · ${spConnected ? 'Spotify conectado' : 'Spotify por enlace directo (Embed)'} · ${hasYtKey ? 'YouTube Data API activa' : 'YouTube por enlace directo'}.
+                  Audius y Radios libres activos sin clave · ${spConnected ? 'Spotify conectado' : 'Spotify por enlace directo (Embed)'} · ${ytReady ? 'YouTube conectado' : 'YouTube por enlace directo'}.
                 </div>
                 <button type="button" class="btn btn-sm" id="btn-search-connect-banner">Configurar</button>
               </div>`
@@ -1039,7 +1049,7 @@ class ViewsController {
 
     if (this.searchSource === 'all' || this.searchSource === 'youtube') {
       const ytKey = state.credentials.youtubeApiKey;
-      if (ytKey) {
+      if (isYouTubeConnected() || ytKey) {
         try {
           const yt = await searchYouTube(q, ytKey, 10);
           store.addTracks(yt);
@@ -1048,7 +1058,7 @@ class ViewsController {
           errors.push(`YouTube: ${err.message}`);
         }
       } else if (this.searchSource === 'youtube') {
-        errors.push('Agrega tu YouTube Data API v3 Key para buscar por texto, o pega un enlace de YouTube arriba.');
+        errors.push('Conecta tu cuenta de YouTube (o agrega una API Key) para buscar por texto, o pega un enlace de YouTube arriba.');
       }
     }
 

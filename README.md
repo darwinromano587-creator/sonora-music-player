@@ -6,8 +6,8 @@
 2. **Radios Libres Sin Comerciales:** 8 emisoras curadas sostenidas por oyentes (SomaFM y Radio Paradise) y buscador en vivo mediante **Radio Browser**.
 3. **Sesiones de Estudio integradas:** 6 pistas instrumentales sintetizadas en tiempo real con Web Audio API.
 4. **Tu Biblioteca Local:** archivos `MP3`, `FLAC`, `WAV`, `OGG`, `M4A`, `AAC` guardados de forma privada en tu navegador (IndexedDB), 100% libres de anuncios y sin conexión.
-5. **YouTube (sin necesidad de Premium):** inicio de sesión directo y reproducción oficial mediante **YouTube IFrame Player API**.
-6. **Spotify (Modo Free oficial + Sincronización automática PKCE):** inicio directo en **Spotify Web** para enlaces embebidos sin Premium, y sincronización automática de favoritos y playlists al conectar con OAuth 2.0 PKCE.
+5. **YouTube (Google OAuth 2.0 + IFrame Player API):** conecta tu cuenta de Google/YouTube para importar automáticamente tus videos marcados con Me gusta y tus playlists, o pega cualquier enlace directo.
+6. **Spotify (OAuth 2.0 PKCE + Modo Free oficial + Web Playback SDK):** conecta tu cuenta de Spotify para importar automáticamente tus favoritos y playlists (con reproducción embebida oficial en cuentas Free y SDK completo en Spotify Premium).
 
 ---
 
@@ -34,18 +34,33 @@ Con Sonora abierta en Chrome o Edge:
 
 ---
 
-## Conectar Spotify y YouTube en 1 Clic
+## Conectar Spotify y YouTube (Configuración OAuth de 1 sola vez)
 
-- **Inicio directo de sesión:** desde el modal **Conectar** puedes abrir directamente las páginas oficiales de inicio de sesión de **Spotify Web** y **YouTube** en 1 clic.
-- **Sincronización automática de playlists de Spotify (PKCE):**
-  1. Crea una app en [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/create) y agrega `http://127.0.0.1:5173/callback` en **Redirect URIs**.
-  2. Guarda tu **Client ID** una vez dentro de **Conectar** (o en un archivo opcional `sonora.config.json` / variables de entorno `SPOTIFY_CLIENT_ID` y `YOUTUBE_API_KEY`).
-  3. A partir de ese momento, pulsar **Spotify** o **Conectar Spotify** te lleva directamente a la pantalla de acceso de Spotify y, al volver, importa tus playlists y favoritos automáticamente.
+Por seguridad de las plataformas, una aplicación que corre en tu propia computadora necesita un `Client ID` propio para que Spotify y Google devuelvan tu sesión a Sonora automáticamente. Una vez guardado ese ID (o puesto en `sonora.config.json`), iniciar sesión y sincronizar tus playlists será en 1 clic:
 
-Ejemplo opcional de `sonora.config.json` (ignorado por Git):
+### 1. Spotify (OAuth 2.0 PKCE)
+1. Abre `http://127.0.0.1:5173` en tu navegador *(Spotify exige `127.0.0.1`, no `localhost`)*.
+2. Crea una app en [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/create), marca **Web Playback SDK** y agrega en **Redirect URIs**:
+   ```
+   http://127.0.0.1:5173/callback
+   ```
+3. Copia tu **Client ID**, abre **Conectar** en Sonora, pégalo y pulsa **Conectar con Spotify →**. Al autorizar, Sonora importará automáticamente tus favoritos y playlists.
+
+### 2. YouTube (Google OAuth 2.0)
+1. En [Google Cloud Credentials](https://console.cloud.google.com/apis/credentials), habilita **YouTube Data API v3** y crea un **ID de cliente de OAuth** (*Aplicación web*).
+2. Agrega en **URI de redireccionamiento autorizados**:
+   ```
+   http://127.0.0.1:5173/callback
+   ```
+   *(También puedes agregar `http://localhost:5173/callback` si prefieres abrir con `localhost`).*
+3. Copia tu **Client ID** en **Conectar** y pulsa **Conectar con YouTube (Google) →**. Al volver, Sonora importará automáticamente tus videos con Me gusta y tus playlists de YouTube.
+
+### Configuración opcional persistente (`sonora.config.json`)
+Puedes crear un archivo `sonora.config.json` en la raíz (ignorado por Git) o definir variables de entorno `SPOTIFY_CLIENT_ID`, `YOUTUBE_CLIENT_ID` y `YOUTUBE_API_KEY`:
 ```json
 {
   "spotifyClientId": "TU_SPOTIFY_CLIENT_ID",
-  "youtubeApiKey": "TU_YOUTUBE_API_KEY"
+  "youtubeClientId": "TU_GOOGLE_OAUTH_CLIENT_ID",
+  "youtubeApiKey": "OPCIONAL_YOUTUBE_API_KEY"
 }
 ```

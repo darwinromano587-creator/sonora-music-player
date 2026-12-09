@@ -199,6 +199,7 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, 200, {
         spotifyClientId: String(process.env.SPOTIFY_CLIENT_ID || fileConfig.spotifyClientId || '').trim(),
+        youtubeClientId: String(process.env.YOUTUBE_CLIENT_ID || fileConfig.youtubeClientId || '').trim(),
         youtubeApiKey: String(process.env.YOUTUBE_API_KEY || fileConfig.youtubeApiKey || '').trim(),
       });
       return;

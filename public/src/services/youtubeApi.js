@@ -1,3 +1,6 @@
+import { store } from '../storage/stateStore.js';
+import { getValidYouTubeToken } from './youtubeAuth.js';
+
 const YT_DATA_API_BASE = 'https://www.googleapis.com/youtube/v3';
 
 export function parseYouTubeUrl(input) {
@@ -64,6 +67,29 @@ export function parseIso8601Duration(iso) {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+async function ytApiFetch(pathWithQuery, apiKey = '') {
+  const oauthToken = getValidYouTubeToken();
+  const key = (apiKey || store.getState().credentials.youtubeApiKey || '').trim();
+
+  if (!oauthToken && !key) {
+    throw new Error('Conecta tu cuenta de YouTube (Google OAuth) o ingresa una YouTube Data API v3 Key.');
+  }
+
+  const sep = pathWithQuery.includes('?') ? '&' : '?';
+  const url = oauthToken
+    ? `${YT_DATA_API_BASE}${pathWithQuery}`
+    : `${YT_DATA_API_BASE}${pathWithQuery}${sep}key=${encodeURIComponent(key)}`;
+
+  const headers = oauthToken ? { Authorization: `Bearer ${oauthToken}` } : {};
+  const resp = await fetch(url, { headers });
+  const data = await resp.json().catch(() => ({}));
+
+  if (!resp.ok) {
+    throw new Error(data?.error?.message || `Error en YouTube API (${resp.status})`);
+  }
+  return data;
+}
+
 export async function fetchYouTubeTrackByUrl(rawUrl) {
   const parsed = parseYouTubeUrl(rawUrl);
   if (!parsed || !parsed.videoId) {
@@ -100,21 +126,67 @@ export async function fetchYouTubeTrackByUrl(rawUrl) {
   };
 }
 
-export async function searchYouTube(query, apiKey, maxResults = 12) {
+export async function getYouTubeChannelProfile() {
+  const data = await ytApiFetch('/channels?part=snippet&mine=true');
+  const item = data.items?.[0];
+  const profile = item
+    ? {
+        id: item.id,
+        title: item.snippet?.title || 'Canal de YouTube',
+        avatar: item.snippet?.thumbnails?.default?.url || '',
+      }
+    : {
+        id: 'yt-user',
+        title: 'Cuenta de YouTube conectada',
+        avatar: '',
+      };
+  store.updateCredentials({ youtubeProfile: profile });
+  return profile;
+}
+
+export async function getYouTubeUserPlaylists(limit = 6) {
+  const data = await ytApiFetch(`/playlists?part=snippet,contentDetails&mine=true&maxResults=${limit}`);
+  return (data.items || []).map((pl) => ({
+    id: pl.id,
+    name: pl.snippet?.title || 'Playlist de YouTube',
+    description: pl.snippet?.description || '',
+    total: pl.contentDetails?.itemCount || 0,
+  }));
+}
+
+export async function getYouTubeLikedVideos(limit = 25) {
+  const data = await ytApiFetch(`/videos?part=snippet,contentDetails&myRating=like&maxResults=${limit}`);
+  return (data.items || [])
+    .map((item) => {
+      const videoId = item.id;
+      if (!videoId) return null;
+      const sn = item.snippet || {};
+      return {
+        id: `youtube-${videoId}`,
+        youtubeId: videoId,
+        title: sn.title || 'Video de YouTube',
+        artist: sn.channelTitle || 'YouTube',
+        album: 'Me gusta en YouTube',
+        duration: parseIso8601Duration(item.contentDetails?.duration),
+        cover:
+          sn.thumbnails?.high?.url ||
+          sn.thumbnails?.medium?.url ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        source: 'youtube',
+        externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+      };
+    })
+    .filter(Boolean);
+}
+
+export async function searchYouTube(query, apiKey = '', maxResults = 12) {
   const q = (query || '').trim();
-  const key = (apiKey || '').trim();
   if (!q) return [];
-  if (!key) {
-    throw new Error('Configura tu YouTube Data API v3 Key para buscar por texto, o pega directamente un enlace de YouTube.');
-  }
 
-  const searchUrl = `${YT_DATA_API_BASE}/search?part=snippet&type=video&videoCategoryId=10&maxResults=${maxResults}&q=${encodeURIComponent(q)}&key=${encodeURIComponent(key)}`;
-  const searchResp = await fetch(searchUrl);
-  const searchData = await searchResp.json().catch(() => ({}));
-
-  if (!searchResp.ok) {
-    throw new Error(searchData?.error?.message || `Error en YouTube API (${searchResp.status})`);
-  }
+  const searchData = await ytApiFetch(
+    `/search?part=snippet&type=video&videoCategoryId=10&maxResults=${maxResults}&q=${encodeURIComponent(q)}`,
+    apiKey
+  );
 
   const items = searchData.items || [];
   const ids = items.map((i) => i.id?.videoId).filter(Boolean);
@@ -122,13 +194,12 @@ export async function searchYouTube(query, apiKey, maxResults = 12) {
 
   if (ids.length > 0) {
     try {
-      const detailsUrl = `${YT_DATA_API_BASE}/videos?part=contentDetails&id=${encodeURIComponent(ids.join(','))}&key=${encodeURIComponent(key)}`;
-      const detailsResp = await fetch(detailsUrl);
-      if (detailsResp.ok) {
-        const detailsData = await detailsResp.json();
-        for (const v of detailsData.items || []) {
-          durations.set(v.id, parseIso8601Duration(v.contentDetails?.duration));
-        }
+      const detailsData = await ytApiFetch(
+        `/videos?part=contentDetails&id=${encodeURIComponent(ids.join(','))}`,
+        apiKey
+      );
+      for (const v of detailsData.items || []) {
+        durations.set(v.id, parseIso8601Duration(v.contentDetails?.duration));
       }
     } catch {
       // Duration enrichment is optional
@@ -147,7 +218,10 @@ export async function searchYouTube(query, apiKey, maxResults = 12) {
         artist: sn.channelTitle || 'YouTube',
         album: 'YouTube',
         duration: durations.get(videoId) || 0,
-        cover: sn.thumbnails?.high?.url || sn.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        cover:
+          sn.thumbnails?.high?.url ||
+          sn.thumbnails?.medium?.url ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         source: 'youtube',
         externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
       };
@@ -155,17 +229,11 @@ export async function searchYouTube(query, apiKey, maxResults = 12) {
     .filter(Boolean);
 }
 
-export async function importYouTubePlaylist(playlistId, apiKey, maxResults = 25) {
-  const key = (apiKey || '').trim();
-  if (!key) {
-    throw new Error('Importar playlists de YouTube requiere tu YouTube Data API v3 Key en Conectar Servicios.');
-  }
-  const url = `${YT_DATA_API_BASE}/playlistItems?part=snippet&maxResults=${maxResults}&playlistId=${encodeURIComponent(playlistId)}&key=${encodeURIComponent(key)}`;
-  const resp = await fetch(url);
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(data?.error?.message || `Error importando playlist de YouTube (${resp.status})`);
-  }
+export async function importYouTubePlaylist(playlistId, apiKey = '', maxResults = 25) {
+  const data = await ytApiFetch(
+    `/playlistItems?part=snippet&maxResults=${maxResults}&playlistId=${encodeURIComponent(playlistId)}`,
+    apiKey
+  );
 
   return (data.items || [])
     .map((item) => {
@@ -179,7 +247,10 @@ export async function importYouTubePlaylist(playlistId, apiKey, maxResults = 25)
         artist: sn.videoOwnerChannelTitle || sn.channelTitle || 'YouTube',
         album: 'Playlist de YouTube',
         duration: 0,
-        cover: sn.thumbnails?.high?.url || sn.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        cover:
+          sn.thumbnails?.high?.url ||
+          sn.thumbnails?.medium?.url ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         source: 'youtube',
         externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
       };

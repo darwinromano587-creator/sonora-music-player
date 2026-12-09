@@ -42,6 +42,10 @@ function createDefaultState() {
       spotifyRefreshToken: '',
       spotifyExpiresAt: 0,
       spotifyProfile: null,
+      youtubeClientId: '',
+      youtubeAccessToken: '',
+      youtubeExpiresAt: 0,
+      youtubeProfile: null,
       youtubeApiKey: '',
     },
     eq: {
@@ -281,6 +285,14 @@ class StateStore {
       spotifyRefreshToken: '',
       spotifyExpiresAt: 0,
       spotifyProfile: null,
+    });
+  }
+
+  clearYouTubeAuth() {
+    this.updateCredentials({
+      youtubeAccessToken: '',
+      youtubeExpiresAt: 0,
+      youtubeProfile: null,
     });
   }
 
