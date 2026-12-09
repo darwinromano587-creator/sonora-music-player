@@ -127,7 +127,7 @@ async function loadRuntimeConfig() {
 
 async function autoSyncSpotifyLibrary() {
   try {
-    await getCurrentUserProfile().catch(() => null);
+    await getCurrentUserProfile();
     showToast('Spotify conectado. Importando tus canciones y playlists automáticamente...', 'info');
     let importedCount = 0;
 
@@ -158,8 +158,8 @@ async function autoSyncSpotifyLibrary() {
         : 'Spotify conectado correctamente con PKCE.',
       'success'
     );
-  } catch {
-    showToast('Spotify conectado correctamente.', 'success');
+  } catch (err) {
+    showToast(err?.message || 'Spotify devolvió un error al validar tu cuenta.', 'error');
   }
 }
 

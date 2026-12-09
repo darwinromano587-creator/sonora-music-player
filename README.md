@@ -40,11 +40,14 @@ Por seguridad de las plataformas, una aplicación que corre en tu propia computa
 
 ### 1. Spotify (OAuth 2.0 PKCE)
 1. Abre `http://127.0.0.1:5173` en tu navegador *(Spotify exige `127.0.0.1`, no `localhost`)*.
-2. Crea una app en [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/create), marca **Web Playback SDK** y agrega en **Redirect URIs**:
+2. Crea una app en [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/create), marca **Web API** y **Web Playback SDK**, y agrega en **Redirect URIs**:
    ```
    http://127.0.0.1:5173/callback
    ```
-3. Copia tu **Client ID**, abre **Conectar** en Sonora, pégalo y pulsa **Conectar con Spotify →**. Al autorizar, Sonora importará automáticamente tus favoritos y playlists.
+3. Entra a **Settings → User Management** en tu app de Spotify y agrega tu nombre junto con el correo exacto de tu cuenta de Spotify.
+4. Copia tu **Client ID**, abre **Conectar** en Sonora, pégalo y pulsa **Conectar con Spotify →**.
+
+> **Nota sobre Spotify 2026 (Error 403):** Desde febrero de 2026, Spotify exige que la cuenta dueña de la app en Modo Desarrollo tenga **Spotify Premium** para usar la Web API (búsqueda por texto e importación de favoritos/playlists). Si usas **Spotify Free**, no conectes OAuth: pega cualquier enlace de `open.spotify.com` (canción, álbum o playlist) en **Buscar y Agregar** para usar el reproductor oficial embebido sin error `403`.
 
 ### 2. YouTube (Google OAuth 2.0)
 1. En [Google Cloud Credentials](https://console.cloud.google.com/apis/credentials), habilita **YouTube Data API v3** y crea un **ID de cliente de OAuth** (*Aplicación web*).

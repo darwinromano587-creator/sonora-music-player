@@ -48,6 +48,7 @@ export class SpotifyAdapter {
     this.track = null;
     this.mode = 'sdk'; // 'sdk' | 'embed'
     this.embedActive = false;
+    this.sdkUnsupportedForToken = null;
     this.volume = 0.8;
     this.playing = false;
     this.positionMs = 0;
@@ -70,8 +71,14 @@ export class SpotifyAdapter {
     const type = track?.spotifyType || 'track';
     if (type !== 'track') return false;
     if (!isSpotifyConnected()) return false;
-    const profile = store.getState().credentials.spotifyProfile;
-    return profile?.product === 'premium';
+    const { spotifyAccessToken, spotifyProfile } = store.getState().credentials;
+    if (this.sdkUnsupportedForToken && this.sdkUnsupportedForToken === spotifyAccessToken) {
+      return false;
+    }
+    if (spotifyProfile?.product === 'free') {
+      return false;
+    }
+    return true;
   }
 
   _mountEmbed(track) {
@@ -241,6 +248,7 @@ export class SpotifyAdapter {
         return;
       } catch (err) {
         if (err?.message === 'SPOTIFY_PREMIUM_REQUIRED' || String(err?.message).toLowerCase().includes('premium')) {
+          this.sdkUnsupportedForToken = store.getState().credentials.spotifyAccessToken || '__free__';
           this._mountEmbed(track);
           return;
         }

@@ -22,10 +22,33 @@ async function spotifyFetch(endpoint, options = {}) {
     return null;
   }
 
-  const data = await response.json().catch(() => ({}));
+  const rawText = await response.text();
+  let data = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    data = {};
+  }
+
   if (!response.ok) {
-    const message = data?.error?.message || `Error de Spotify (${response.status})`;
-    throw new Error(message);
+    const apiMsg = (data?.error?.message || rawText || '').trim();
+    let message = apiMsg || `Error de Spotify (${response.status})`;
+
+    if (response.status === 403) {
+      const detail = apiMsg && apiMsg.toLowerCase() !== 'forbidden' ? ` (${apiMsg})` : '';
+      if (/not registered|allowlist|dashboard/i.test(apiMsg)) {
+        message = `Acceso denegado por Spotify (403)${detail}. Agrega tu correo de Spotify en Developer Dashboard → tu app → Settings → User Management.`;
+      } else if (/premium/i.test(apiMsg)) {
+        message = `Spotify requiere Premium para su Web API en Modo Desarrollo (403)${detail}. Si usas Spotify Free, desconecta OAuth y pega enlaces de open.spotify.com en "Buscar y Agregar" para usar el reproductor oficial embebido.`;
+      } else {
+        message = `Spotify rechazó la consulta (403)${detail}. Desde 2026 Spotify exige dos cosas para apps en Modo Desarrollo: (1) tener Spotify Premium en la cuenta dueña de la app y (2) agregar tu correo en Developer Dashboard → Settings → User Management. Si usas Spotify Free, pega enlaces de open.spotify.com arriba en "Buscar y Agregar" sin conectar OAuth.`;
+      }
+    }
+
+    const err = new Error(message);
+    err.status = response.status;
+    err.apiMessage = apiMsg;
+    throw err;
   }
   return data;
 }
@@ -57,18 +80,19 @@ export async function getCurrentUserProfile() {
     id: profile.id,
     displayName: profile.display_name || profile.id,
     email: profile.email || '',
-    product: profile.product || 'free',
+    product: profile.product || '',
     avatar: profile.images?.[0]?.url || '',
   };
   store.updateCredentials({ spotifyProfile: compact });
   return compact;
 }
 
-export async function searchSpotifyTracks(query, limit = 15) {
+export async function searchSpotifyTracks(query, limit = 10) {
   const q = (query || '').trim();
   if (!q) return [];
+  const safeLimit = Math.max(1, Math.min(10, Number(limit) || 10));
   const data = await spotifyFetch(
-    `/search?type=track&limit=${limit}&q=${encodeURIComponent(q)}`
+    `/search?type=track&limit=${safeLimit}&q=${encodeURIComponent(q)}`
   );
   return (data.tracks?.items || []).map(normalizeSpotifyTrack).filter(Boolean);
 }
@@ -84,22 +108,32 @@ export async function getUserPlaylists(limit = 20) {
     id: pl.id,
     name: pl.name,
     description: pl.description || '',
-    total: pl.tracks?.total || 0,
+    total: pl.items?.total ?? pl.tracks?.total ?? 0,
     cover: pl.images?.[0]?.url || '/covers/cover_amber_vinyl.png',
   }));
 }
 
 export async function getPlaylistTracks(playlistId, limit = 40) {
-  const data = await spotifyFetch(`/playlists/${encodeURIComponent(playlistId)}/tracks?limit=${limit}`);
+  const encodedId = encodeURIComponent(playlistId);
+  let data;
+  try {
+    data = await spotifyFetch(`/playlists/${encodedId}/items?limit=${limit}`);
+  } catch (err) {
+    if (err?.status === 404) {
+      data = await spotifyFetch(`/playlists/${encodedId}/tracks?limit=${limit}`);
+    } else {
+      throw err;
+    }
+  }
   return (data.items || [])
-    .map((entry) => normalizeSpotifyTrack(entry.track))
+    .map((entry) => normalizeSpotifyTrack(entry.item || entry.track))
     .filter(Boolean);
 }
 
 export async function getLikedTracks(limit = 30) {
   const data = await spotifyFetch(`/me/tracks?limit=${limit}`);
   return (data.items || [])
-    .map((entry) => normalizeSpotifyTrack(entry.track))
+    .map((entry) => normalizeSpotifyTrack(entry.item || entry.track))
     .filter(Boolean);
 }
 

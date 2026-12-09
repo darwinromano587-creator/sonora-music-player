@@ -101,11 +101,15 @@ export function openConnectServicesModal(focusService = null) {
       }
 
       ${
-        spConnected && spotifyProfile
+        spConnected
           ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
               <div>
-                <div style="font-weight:600;">${escapeHtml(spotifyProfile.displayName)}</div>
-                <div class="section-meta">${escapeHtml(spotifyProfile.email || spotifyProfile.id)} · Plan: ${escapeHtml(spotifyProfile.product || 'Estándar')}</div>
+                <div style="font-weight:600;">${escapeHtml(spotifyProfile?.displayName || 'Cuenta de Spotify conectada')}</div>
+                <div class="section-meta">${
+                  spotifyProfile
+                    ? `${escapeHtml(spotifyProfile.email || spotifyProfile.id)}${spotifyProfile.product ? ` · Plan: ${escapeHtml(spotifyProfile.product)}` : ' · Sesión OAuth activa'}`
+                    : 'Sesión OAuth guardada (si la API devuelve 403, revisa Premium y User Management abajo o desconecta y usa enlaces directos).'
+                }</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm" id="btn-sp-import-playlists">Sincronizar Playlists</button>
@@ -133,10 +137,14 @@ export function openConnectServicesModal(focusService = null) {
       </div>
 
       <ol class="steps-list">
-        <li>Abre <a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noopener noreferrer">Spotify Developer Dashboard</a> y crea una app (marca <strong>Web Playback SDK</strong>).</li>
+        <li>Abre <a href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noopener noreferrer">Spotify Developer Dashboard</a> y crea una app (marca <strong>Web API</strong> y <strong>Web Playback SDK</strong>).</li>
         <li>Pega en <strong>Redirect URIs</strong>: <code>http://127.0.0.1:5173/callback</code>.</li>
+        <li>En <strong>Settings → User Management</strong>, agrega tu nombre y el correo exacto de tu cuenta de Spotify.</li>
         <li>Copia tu <strong>Client ID</strong> arriba y pulsa <strong>Conectar con Spotify →</strong>.</li>
       </ol>
+      <p class="section-meta" style="margin:0;">
+        <strong>Nota (regla de Spotify 2026):</strong> Las búsquedas e importación vía Web API en Modo Desarrollo requieren que la cuenta dueña de la app tenga <strong>Spotify Premium</strong>. Si usas <strong>Spotify Free</strong>, no necesitas conectar OAuth: pega cualquier enlace de <code>open.spotify.com</code> en <strong>Buscar y Agregar</strong> para reproducirlo en el reproductor oficial embebido sin error <code>403</code>.
+      </p>
     </section>
 
     <!-- YouTube / Google OAuth 2.0 Card -->
